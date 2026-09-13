@@ -1,0 +1,385 @@
+// Digital Café OS — shared database contract (Step 2).
+// SINGLE-CAFÉ design: every business row belongs to one Restaurant.
+// Two-developer rule: customer, kitchen and owner flows ALL share these
+// entities — no per-module duplicate models.
+//
+// Deletion policy: historical data (orders, bills, payments, expenses,
+// status history) must never vanish because a menu item, category, table or
+// staff account was removed. Hence:
+//   - Restrict on almost every parent relation (delete blocked while children
+//     exist; disable via isActive / isAvailable instead — soft-disable).
+//   - Cascade only Order -> OrderItems / OrderStatusHistory (children are
+//     meaningless without their order and are created with it).
+//   - SetNull only for OrderStatusHistory.changedBy (history survives staff
+//     deletion).
+//
+// Rules Prisma cannot express (enforced in services/Zod later):
+//   - quantity > 0, itemTotal = unitPrice x quantity (price snapshots).
+//   - Only one ACTIVE DiningSession per table (needs a partial unique index).
+//   - Only one SUCCESSFUL Payment per bill (transactionId unique + service check).
+//   - Never trust client-provided totals; compute from MenuItem.sellingPrice.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum Role {
+  OWNER
+  KITCHEN
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+  ORDERING
+  PREPARING
+  READY
+  PAYMENT_PENDING
+  PAID
+}
+
+enum DiningSessionStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum OrderStatus {
+  ORDER_PLACED
+  KITCHEN_RECEIVED
+  PREPARING
+  READY
+  SERVED
+  PAID
+}
+
+enum WaiterRequestType {
+  WAITER
+  PAYMENT_ASSISTANCE
+}
+
+enum WaiterRequestStatus {
+  PENDING
+  ACKNOWLEDGED
+  RESOLVED
+  CANCELLED
+}
+
+enum BillStatus {
+  UNPAID
+  PAYMENT_PENDING
+  PAID
+  CANCELLED
+}
+
+enum PaymentMethod {
+  UPI
+  CARD
+  CASH
+}
+
+enum PaymentStatus {
+  INITIATED
+  PENDING
+  SUCCESSFUL
+  FAILED
+  CANCELLED
+}
+
+enum ExpenseCategory {
+  INGREDIENTS
+  ELECTRICITY
+  GAS
+  STAFF_SALARY
+  RENT
+  PACKAGING
+  MAINTENANCE
+  OTHER
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
+
+model Restaurant {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  address   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          User[]
+  tables         Table[]
+  menuCategories MenuCategory[]
+  menuItems      MenuItem[]
+  diningSessions DiningSession[]
+  orders         Order[]
+  waiterRequests WaiterRequest[]
+  bills          Bill[]
+  expenses       Expense[]
+}
+
+// Staff accounts only — there are NO customer accounts in this system.
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  name         String
+  email        String     @unique
+  passwordHash String // bcrypt hash only — never plaintext
+  role         Role
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  statusChanges OrderStatusHistory[]
+
+  @@index([restaurantId])
+  @@index([role])
+}
+
+// The café opens with exactly 20 tables (see seed).
+model Table {
+  id           String      @id @default(uuid()) @db.Uuid
+  restaurantId String      @db.Uuid
+  restaurant   Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  tableNumber  Int
+  qrToken      String      @unique // printed in the table QR; resolves the table
+  status       TableStatus @default(AVAILABLE)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  diningSessions DiningSession[]
+  orders         Order[]
+  waiterRequests WaiterRequest[]
+  bills          Bill[]
+
+  @@unique([restaurantId, tableNumber])
+  @@index([restaurantId])
+  @@index([status])
+}
+
+model MenuCategory {
+  id           String     @id @default(uuid()) @db.Uuid
+  restaurantId String     @db.Uuid
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  name         String
+  description  String?
+  displayOrder Int        @default(0)
+  isActive     Boolean    @default(true) // soft-disable instead of deleting
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  items MenuItem[]
+
+  @@unique([restaurantId, name])
+  @@index([restaurantId])
+}
+
+model MenuItem {
+  id              String       @id @default(uuid()) @db.Uuid
+  restaurantId    String       @db.Uuid
+  restaurant      Restaurant   @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  categoryId      String       @db.Uuid
+  category        MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name            String
+  image           String?
+  description     String?
+  isVeg           Boolean // no default — callers must state Veg/Non-Veg explicitly
+  sellingPrice    Decimal      @db.Decimal(10, 2)
+  foodCost        Decimal      @db.Decimal(10, 2)
+  preparationTime Int // minutes
+  isAvailable     Boolean      @default(true) // toggle instead of deleting (history!)
+  badge           String?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  orderItems OrderItem[]
+
+  @@unique([categoryId, name])
+  @@index([restaurantId])
+  @@index([categoryId])
+  @@index([isAvailable])
+}
+
+// One visit to a table. Holds multiple orders; ends with one final bill.
+model DiningSession {
+  id           String              @id @default(uuid()) @db.Uuid
+  restaurantId String              @db.Uuid
+  restaurant   Restaurant          @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  tableId      String              @db.Uuid
+  table        Table               @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  sessionToken String              @unique
+  status       DiningSessionStatus @default(ACTIVE)
+  startedAt    DateTime            @default(now())
+  completedAt  DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  orders         Order[]
+  waiterRequests WaiterRequest[]
+  bills          Bill[]
+
+  @@index([restaurantId])
+  @@index([tableId])
+  @@index([status])
+  @@index([tableId, status]) // lookup of the ACTIVE session for a table
+}
+
+// Totals are computed server-side from MenuItem.sellingPrice at order time —
+// client-provided totals must never be trusted (enforced in services later).
+model Order {
+  id              String        @id @default(uuid()) @db.Uuid
+  restaurantId    String        @db.Uuid
+  restaurant      Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  tableId         String        @db.Uuid
+  table           Table         @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  diningSessionId String        @db.Uuid
+  diningSession   DiningSession @relation(fields: [diningSessionId], references: [id], onDelete: Restrict)
+  orderNumber     String        @unique
+  subtotal        Decimal       @db.Decimal(10, 2)
+  gst             Decimal       @db.Decimal(10, 2)
+  total           Decimal       @db.Decimal(10, 2)
+  specialRequests String?
+  preparationTime Int? // estimated minutes; set once kitchen acknowledges
+  status          OrderStatus   @default(ORDER_PLACED)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  items         OrderItem[]
+  statusHistory OrderStatusHistory[]
+
+  @@index([restaurantId])
+  @@index([tableId])
+  @@index([diningSessionId])
+  @@index([status])
+}
+
+// Prices are SNAPSHOTS — history must not change when the menu price changes.
+model OrderItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  orderId         String   @db.Uuid
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItemId      String   @db.Uuid
+  menuItem        MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Restrict)
+  quantity        Int // must be > 0 (service/Zod check)
+  unitPrice       Decimal  @db.Decimal(10, 2) // MenuItem.sellingPrice at order time
+  itemTotal       Decimal  @db.Decimal(10, 2) // unitPrice x quantity
+  specialRequest  String?
+  preparationTime Int? // snapshot, minutes
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+// Append-only audit trail of order status transitions.
+model OrderStatusHistory {
+  id              String      @id @default(uuid()) @db.Uuid
+  orderId         String      @db.Uuid
+  order           Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status          OrderStatus
+  changedByUserId String?     @db.Uuid // null when system/customer initiated
+  changedBy       User?       @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  timestamp       DateTime    @default(now())
+
+  @@index([orderId])
+  @@index([timestamp])
+}
+
+model WaiterRequest {
+  id              String              @id @default(uuid()) @db.Uuid
+  restaurantId    String              @db.Uuid
+  restaurant      Restaurant          @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  tableId         String              @db.Uuid
+  table           Table               @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  diningSessionId String              @db.Uuid
+  diningSession   DiningSession       @relation(fields: [diningSessionId], references: [id], onDelete: Restrict)
+  type            WaiterRequestType
+  status          WaiterRequestStatus @default(PENDING)
+  message         String?
+  createdAt       DateTime            @default(now())
+  acknowledgedAt  DateTime?
+  resolvedAt      DateTime?
+
+  @@index([restaurantId])
+  @@index([tableId])
+  @@index([diningSessionId])
+  @@index([status])
+}
+
+// One final bill combines the unpaid orders of a dining session.
+// Paid bills are NEVER deleted.
+model Bill {
+  id              String        @id @default(uuid()) @db.Uuid
+  restaurantId    String        @db.Uuid
+  restaurant      Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  tableId         String        @db.Uuid
+  table           Table         @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  diningSessionId String        @db.Uuid
+  diningSession   DiningSession @relation(fields: [diningSessionId], references: [id], onDelete: Restrict)
+  billNumber      String        @unique
+  subtotal        Decimal       @db.Decimal(10, 2)
+  gst             Decimal       @db.Decimal(10, 2)
+  total           Decimal       @db.Decimal(10, 2)
+  status          BillStatus    @default(UNPAID)
+  generatedAt     DateTime      @default(now())
+  paidAt          DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  payments Payment[]
+
+  @@index([restaurantId])
+  @@index([tableId])
+  @@index([diningSessionId])
+  @@index([status])
+}
+
+// No UPI PINs, card numbers, CVVs or passwords are ever stored here — only
+// gateway references. Single SUCCESSFUL payment per bill is enforced in the
+// payment service (transactionId is globally unique as a second guard;
+// NULL transactionIds — i.e. not-yet-successful rows — are unaffected).
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  billId            String        @db.Uuid
+  bill              Bill          @relation(fields: [billId], references: [id], onDelete: Restrict)
+  amount            Decimal       @db.Decimal(10, 2)
+  method            PaymentMethod
+  status            PaymentStatus @default(INITIATED)
+  transactionId     String?       @unique
+  providerReference String?
+  initiatedAt       DateTime      @default(now())
+  completedAt       DateTime?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([billId])
+  @@index([status])
+}
+
+model Expense {
+  id           String          @id @default(uuid()) @db.Uuid
+  restaurantId String          @db.Uuid
+  restaurant   Restaurant      @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  description  String
+  category     ExpenseCategory
+  amount       Decimal         @db.Decimal(10, 2)
+  date         DateTime        @db.Date
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([restaurantId])
+  @@index([date])
+  @@index([category])
+}

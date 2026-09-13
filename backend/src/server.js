@@ -1,38 +1,23 @@
-const express = require('express');
-const cors = require('cors');
+// Entry point: `npm run dev` (nodemon) or `npm start` (node).
+// Creates Express app -> HTTP server -> Socket.IO, then listens.
+// No business logic here by convention — keep modules in routes/controllers/services.
+
 const http = require('http');
-const { Server } = require('socket.io');
-
+const createApp = require('./app');
 const env = require('./config/env');
-const errorHandler = require('./middleware/errorHandler');
-const { success } = require('./utils/apiResponse');
+const { initSockets } = require('./sockets');
 
-const app = express();
-app.use(cors({ origin: env.CORS_ORIGIN }));
-app.use(express.json());
+const app = createApp();
+const httpServer = http.createServer(app);
 
-// Health check — verify this responds before building anything else
-app.get('/health', (req, res) => success(res, { status: 'ok' }, 'Server is running'));
+initSockets(httpServer);
 
-// ---- Mount routes below as each phase is built ----
-// app.use('/api/menu', require('./routes/customer.routes'));
-// app.use('/api/orders', require('./routes/order.routes'));
-// app.use('/api/session', require('./routes/session.routes'));
-// app.use('/api/bills', require('./routes/bill.routes'));
-// app.use('/api/payments', require('./routes/payment.routes'));
-
-app.use(errorHandler); // must be last
-
-const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: env.CORS_ORIGIN } });
-
-io.on('connection', (socket) => {
-  console.log('socket connected:', socket.id);
-  // socket.join(`table:${tableId}`) / socket.join(`restaurant:${restaurantId}:kitchen`) go here in Phase 8
+httpServer.listen(env.port, () => {
+  // eslint-disable-next-line no-console
+  console.log(`Digital Cafe OS backend running on http://localhost:${env.port} [${env.nodeEnv}]`);
 });
 
-server.listen(env.PORT, () => {
-  console.log(`Server listening on port ${env.PORT}`);
+process.on('unhandledRejection', (err) => {
+  // eslint-disable-next-line no-console
+  console.error('[unhandledRejection]', err);
 });
-
-module.exports = { app, server, io };

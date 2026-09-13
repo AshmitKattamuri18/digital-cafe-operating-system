@@ -1,0 +1,208 @@
+# Digital Café Operating System — Backend
+
+Backend API for a **single-café** Digital Café OS: customer menu website, kitchen/chef website,
+owner/management website, table QR identification, ordering with running + final bills, UPI payment
+verification, kitchen order management, waiter requests, table management, expenses, profit/loss,
+reports, and real-time updates between customer, kitchen and owner.
+
+> **Status — Step 1 (foundation only).** Express server, health check, central error handling,
+> stub API namespaces, Socket.IO wiring, Prisma/PostgreSQL connection config. No business logic yet
+> (no auth, ordering, kitchen, payments, analytics — those come in later steps).
+
+## Tech stack
+
+Node.js · Express.js · PostgreSQL · Prisma ORM · Socket.IO · dotenv · CORS · Helmet · Morgan ·
+bcryptjs · jsonwebtoken · Zod (validation, from Step 2 onwards)
+
+## Prerequisites
+
+- Node.js ≥ 18
+- PostgreSQL running locally (or any reachable Postgres URL)
+
+## 1. Install dependencies
+
+```bash
+cd backend
+npm install
+```
+
+## 2. Configure `.env`
+
+```bash
+cp .env.example .env   # Windows (git-bash): cp works; or copy the file manually
+```
+
+Then edit `.env`:
+
+| Variable       | Meaning                                    |
+| -------------- | ------------------------------------------ |
+| `PORT`         | Port the API listens on (default `5000`)   |
+| `DATABASE_URL` | PostgreSQL connection string for Prisma    |
+| `JWT_SECRET`   | Signing secret for auth tokens (later)     |
+| `FRONTEND_URL` | Frontend origin(s) allowed by CORS/ Socket |
+
+## 3. Start PostgreSQL
+
+Local Postgres must be running and the database in `DATABASE_URL` must exist, e.g.:
+
+```bash
+createdb cafe_os
+# then, once models exist (later step): npx prisma migrate dev
+```
+
+Step 1 needs no tables — only the connection string. Run `npx prisma generate` to verify the
+Prisma client builds against `prisma/schema.prisma`.
+
+## 4. Start the backend
+
+```bash
+npm run dev   # development (nodemon + restarts)
+npm start     # production (plain node)
+```
+
+Server URL: `http://localhost:5000` (or your `PORT`).
+
+## 5. Health check
+
+```bash
+curl http://localhost:5000/api/health
+# {"success":true,"message":"Digital Cafe OS backend is running"}
+```
+
+Socket.IO handshakes on the same origin: `http://localhost:5000` (polling path `/socket.io/`).
+
+## Folder structure
+
+```
+backend/
+├── src/
+│   ├── config/      # env.js (dotenv, single settings source), db.js (Prisma singleton)
+│   ├── controllers/ # (Step 2+) one file per module, thin HTTP layer
+│   ├── middleware/  # errorHandler.js (404 + central errors); auth/validate later
+│   ├── routes/      # index.js (central router + module stubs); *.routes.js later
+│   ├── services/    # (Step 2+) business logic, Prisma access
+│   ├── models/      # (later) plain helpers if ever needed — Prisma schema is the model
+│   ├── sockets/     # index.js (initSockets/getIO); event handlers later
+│   ├── utils/       # AppError.js, asyncHandler.js (shared by both developers)
+│   └── validators/  # (Step 2+) Zod schemas, one file per module
+│   ├── app.js       # Express factory (middleware + routes + errors)
+│   └── server.js    # Entry: HTTP server + Socket.IO + listen (no business logic)
+├── prisma/
+│   └── schema.prisma  # Step 1: connection only; domain models in a later step
+├── .env               # local secrets (git-ignored)
+├── .env.example       # placeholders (committed)
+└── package.json
+```
+
+## Future module structure (one router + controller + service + validator each)
+
+`/api/auth` · `/api/customer` · `/api/orders` · `/api/kitchen` · `/api/owner` · `/api/menu` ·
+`/api/tables` · `/api/bills` · `/api/payments` · `/api/expenses` · `/api/analytics` · `/api/qr` ·
+`/api/waiter-requests`
+
+Each currently returns `501 { success:false, message:"<name> module not implemented yet" }`.
+
+## Database (Prisma + PostgreSQL)
+
+```bash
+npx prisma migrate dev --name <migration_name>  # create + apply migration
+npm run db:seed                                 # seed restaurant, 20 tables, menu, dev users
+npx prisma studio                               # visual DB browser
+```
+
+### Development seed credentials (local only — seeded by `npm run db:seed`)
+
+| Role    | Email                    | Password    |
+| ------- | ------------------------ | ----------- |
+| OWNER   | owner@digitalcafe.local  | Owner@123   |
+| KITCHEN | kitchen@digitalcafe.local | Kitchen@123 |
+
+Passwords are stored bcrypt-hashed. Change or remove these accounts before any production use.
+
+## Authentication & shared infrastructure (Step 3)
+
+### Login
+
+```bash
+curl -X POST http://localhost:5000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"owner@digitalcafe.local","password":"Owner@123"}'
+# {"success":true,"message":"Login successful","token":"<JWT>","user":{...}}
+```
+
+- JWT claims: `userId`, `role`, `restaurantId`. Expiry 8h (`JWT_EXPIRES_IN` overrides).
+- Wrong credentials → 401 generic message (no user enumeration); disabled account → 403.
+- Login is rate-limited (100 attempts / 15 min per IP).
+
+### Authenticated requests
+
+Send `Authorization: Bearer <token>` on staff endpoints. `GET /api/auth/me`
+returns the current user (never `passwordHash`).
+
+### Logout
+
+JWTs are stateless — there is no server-side logout endpoint. Clients log out
+by discarding the stored token. No token blacklist exists at this stage.
+
+### Reusable building blocks for future modules
+
+| Helper | Location | Use |
+| ------ | -------- | --- |
+| `requireAuth` | `src/middleware/requireAuth.js` | gate staff routes (401); sets `req.user` |
+| `requireRole(...roles)` | `src/middleware/requireRole.js` | role gate AFTER `requireAuth` (403) |
+| `validate({body,query,params})` | `src/middleware/validate.js` | Zod validation → 400 `{success:false,message,errors}` |
+| `AppError` | `src/utils/AppError.js` | `throw new AppError(msg, statusCode)` |
+| `asyncHandler` | `src/utils/asyncHandler.js` | wrap async controllers |
+| `successResponse(res, body, status?)` | `src/utils/ApiResponse.js` | `{success:true, ...body}` envelope |
+| `signToken/verifyToken` | `src/utils/jwt.js` | JWT issue/verify |
+
+Error shape everywhere: `{success:false, message}` (+ `errors[]` for validation).
+Stacks appear only outside production; malformed JSON → 400.
+
+### Socket.IO
+
+- Same origin as the API (`http://localhost:5000`), path `/socket.io/`.
+- Event names: `src/sockets/events.js` (`SOCKET_EVENTS`); rooms: `kitchen`,
+  `owner`, `table:<id>`, `session:<token>` (`ROOM` helpers).
+- Emit from future services via `src/sockets/emitters.js`:
+  `emitToKitchen / emitToOwner / emitToTable / emitToSession / emitToAll`
+  — payloads must already be safe (no hashes, tokens, secrets).
+- Staff sockets authenticate with their JWT (`handshake.auth.token`);
+  KITCHEN auto-joins `kitchen`, OWNER joins `owner` + `kitchen`.
+  Customer kiosks connect as guests for now; session-scoped customer socket
+  auth arrives in a later step.
+
+## Kitchen module
+
+All endpoints require `Authorization: Bearer <token>` with `KITCHEN` or `OWNER`
+role (owners oversee the pass). Base path: `/api/kitchen`.
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/orders?status=&queue=` | Active tickets (default excludes SERVED/PAID). `queue=new\|preparing\|ready\|served\|delayed\|all`; `status=` takes real enums (`ORDER_PLACED,PREPARING`) |
+| GET | `/orders/:id` | One ticket with items, session, timing |
+| PATCH | `/orders/:id/status` | Body `{status}` only — prices/totals/ownership always come from the DB |
+| GET | `/requests?status=` | Waiter requests (default PENDING + ACKNOWLEDGED) |
+| PATCH | `/requests/:id` | Body `{action: acknowledge\|resolve}` |
+
+- Legal transitions: `ORDER_PLACED→KITCHEN_RECEIVED|PREPARING`,
+  `KITCHEN_RECEIVED→PREPARING`, `PREPARING→READY`, `READY→SERVED`.
+  Anything else (incl. kitchen setting `PAID`) → 409. Every change writes an
+  `OrderStatusHistory` row in the same transaction, recording the staff user.
+- Each ticket carries `queue` (new/preparing/ready/served),
+  `allowedNext[]` (valid buttons for the UI), `estPrepMins`,
+  `prepStartedAt` (derived from status history — no extra schema field),
+  `elapsedPrepMins`, and `delayState` (ok/approaching at 80% of estimate/delayed past it).
+- Socket fan-out on every mutation: `order:status-changed` → kitchen + table +
+  session rooms; `waiter:request-updated` → kitchen + table room.
+  `notifyNewOrder()` / `notifyWaiterRequestCreated()` are exported for the
+  future customer-ordering flow (kitchen never creates orders itself).
+- No table-status mutation: the table lifecycle belongs to the session/billing
+  flow (later step); kitchen only reads table numbers.
+
+## Two-developer conventions
+
+- No business logic in `server.js` / `app.js`.
+- Controllers = HTTP only → call services → services touch Prisma.
+- Shared code goes in `utils/` or `middleware/`, never duplicated per module.
+- One folder/file per module keeps Git merges clean.

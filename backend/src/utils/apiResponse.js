@@ -1,17 +1,9 @@
-// Matches docs/API_CONTRACT.md — always respond through these helpers,
-// never res.json({...}) directly, so both modules stay consistent.
+// Shared success envelope: { success: true, ...body }.
+// Keeps every module's 2xx shape identical without forcing a nested `data` key
+// (auth returns { message, token, user } flat — see auth.controller.js).
 
-function success(res, data = {}, message = '', statusCode = 200, pagination = null) {
-  const body = { success: true, data, message };
-  if (pagination) body.pagination = pagination;
-  return res.status(statusCode).json(body);
+function successResponse(res, body = {}, statusCode = 200) {
+  return res.status(statusCode).json({ success: true, ...body });
 }
 
-function error(res, statusCode, code, message, details = null) {
-  return res.status(statusCode).json({
-    success: false,
-    error: { code, message, ...(details ? { details } : {}) },
-  });
-}
-
-module.exports = { success, error };
+module.exports = { successResponse };
