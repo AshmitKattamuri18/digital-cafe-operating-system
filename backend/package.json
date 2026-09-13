@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
-    "migrate": "psql \"$DATABASE_URL\" -f docs/DB_SCHEMA.sql"
+    "migrate": "psql \"$DATABASE_URL\" -f docs/DB_SCHEMA.sql",
+    "seed": "psql \"$DATABASE_URL\" -f docs/SEED.sql"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",
