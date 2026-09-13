@@ -1,5 +1,16 @@
 node_modules/
-.env
-*.log
-.DS_Store
 dist/
+coverage/
+
+# Local secrets — never commit. See .env.example for placeholders.
+.env
+.env.*
+!.env.example
+
+# Logs / OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
