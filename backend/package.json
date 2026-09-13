@@ -6,10 +6,9 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-backend/customer-orders
-    "migrate": "psql \"$DATABASE_URL\" -f docs/DB_SCHEMA.sql",
-    "seed": "psql \"$DATABASE_URL\" -f docs/SEED.sql"
     "dev": "nodemon src/server.js",
+    "migrate": "psql \"$DATABASE_URL\" -f docs/DB_SCHEMA.sql",
+    "seed": "psql \"$DATABASE_URL\" -f docs/SEED.sql",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
@@ -20,7 +19,6 @@ backend/customer-orders
   },
   "engines": {
     "node": ">=18"
- main
   },
   "dependencies": {
     "@prisma/client": "^6.0.0",
@@ -32,6 +30,7 @@ backend/customer-orders
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "pg": "^8.23.0",
     "socket.io": "^4.8.1",
     "zod": "^3.23.8"
   },
