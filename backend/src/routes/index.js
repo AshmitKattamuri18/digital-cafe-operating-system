@@ -1,27 +1,22 @@
-// Central API router — mounted at /api in app.js.
-// /api/auth is live (Step 3). Remaining module namespaces stay stubbed with a
-// 501 "not implemented" responder until their step. Later steps replace each
-// stub with a real router file (e.g. src/routes/menu.routes.js) — one file per
-// module, easy Git merges.
-
 const { Router } = require('express');
+
 const authRoutes = require('./auth.routes');
 const kitchenRoutes = require('./kitchen.routes');
 const tableRoutes = require('./table.routes');
 
 const router = Router();
 
-// --- Health check --------------------------------------------------------
 router.get('/health', (req, res) => {
-  res.json({ success: true, message: 'Digital Cafe OS backend is running' });
+  res.json({
+    success: true,
+    message: 'Digital Cafe OS backend is running',
+  });
 });
 
-// --- Live modules -------------------------------------------------------
 router.use('/auth', authRoutes);
 router.use('/kitchen', kitchenRoutes);
 router.use('/tables', tableRoutes);
 
-// --- Future module stubs (no business logic yet) ---------------------------
 const MODULES = [
   'customer',
   'orders',

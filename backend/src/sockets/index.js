@@ -11,6 +11,7 @@
 
 const { Server } = require('socket.io');
 const env = require('../config/env');
+const prisma = require('../config/db');
 const { ROOM } = require('./events');
 const { staffSocketAuth } = require('./auth');
 
@@ -38,7 +39,7 @@ function initSockets(httpServer) {
       socket.join(ROOM.owner());
     }
 
-    socket.on('room:join', (room, ack) => {
+    socket.on('room:join', async (room, ack) => {
       const respond = (ok, message) => {
         if (typeof ack === 'function') ack({ ok, room, message });
       };
@@ -50,7 +51,22 @@ function initSockets(httpServer) {
           (socket.user && socket.user.role === 'OWNER');
         if (!allowed) return respond(false, 'Staff role required for this room');
       }
-      // table:/session: rooms are open for now — session-scoped auth later.
+
+      // session: rooms are tied to a real dining session — unknown tokens rejected.
+      // table: rooms stay open (kitchen fan-out target); payloads carry their own
+      // order/session ids so clients can ignore what is not theirs.
+      if (room.startsWith('session:')) {
+        try {
+          const token = room.slice('session:'.length);
+          const session = await prisma.diningSession.findUnique({
+            where: { sessionToken: token },
+            select: { id: true },
+          });
+          if (!session) return respond(false, 'Unknown dining session');
+        } catch (err) {
+          return respond(false, 'Could not verify dining session');
+        }
+      }
       socket.join(room);
       return respond(true, `Joined ${room}`);
     });

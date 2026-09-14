@@ -200,6 +200,28 @@ role (owners oversee the pass). Base path: `/api/kitchen`.
 - No table-status mutation: the table lifecycle belongs to the session/billing
   flow (later step); kitchen only reads table numbers.
 
+## Customer dining module (public — sessionToken is the credential)
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| POST | `/customer/session` | Body `{qrToken}` xor `{tableNumber}` → start or resume the table's ACTIVE session (201 created / 200 resumed) |
+| GET | `/customer/session/:sessionToken` | Session + table context |
+| GET | `/customer/menu?categoryId=` | Active categories with available items only; prices from DB, `foodCost` never exposed |
+| POST | `/customer/orders` | Body `{sessionToken, items:[{menuItemId, quantity, notes?}]}` → 201, totals computed server-side |
+| GET | `/customer/orders?sessionToken=` | Orders of one session, newest first |
+| GET | `/customer/orders/:id?sessionToken=` | One order — 404 unless it belongs to the session |
+
+- Order math (paise integers, GST 5% rounded — identical to frontend `lib/cart.ts`):
+  totals, GST and snapshots come from `MenuItem` rows re-read at order time.
+  Extra body fields (price/total/status/ids) are strict-rejected; availability
+  re-checked per item; quantities 1–20, ≤50 lines; initial status is always
+  `ORDER_PLACED` with a system `OrderStatusHistory` row, all in one transaction.
+- Customer sockets join `session:<token>` rooms (token verified against the DB;
+  unknown tokens rejected). Staff `kitchen`/`owner` rooms stay role-gated.
+- Known limitation: no idempotency key exists on `Order` (schema unchanged by
+  design), so a blind client retry creates a second order — the frontend must
+  disable double-submit and confirm via `GET /orders` before resending.
+
 ## Two-developer conventions
 
 - No business logic in `server.js` / `app.js`.
