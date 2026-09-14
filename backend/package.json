@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "migrate": "psql \"$DATABASE_URL\" -f docs/DB_SCHEMA.sql",
+    "seed": "psql \"$DATABASE_URL\" -f docs/SEED.sql",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
@@ -28,6 +30,8 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "pg": "^8.23.0",
+    "qrcode": "^1.5.4",
     "socket.io": "^4.8.1",
     "zod": "^3.23.8"
   },
