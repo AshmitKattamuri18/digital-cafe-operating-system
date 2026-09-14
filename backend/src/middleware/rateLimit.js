@@ -12,4 +12,22 @@ const loginLimiter = rateLimit({
   message: { success: false, message: 'Too many login attempts. Try again later.' },
 });
 
-module.exports = { loginLimiter };
+// Customer order placement: per-minute cap stops order spam / retry storms.
+const orderLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many order attempts. Please wait a moment.' },
+});
+
+// Customer session/menu reads: generous cap, still abuse-resistant.
+const customerLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests. Please wait a moment.' },
+});
+
+module.exports = { loginLimiter, orderLimiter, customerLimiter };

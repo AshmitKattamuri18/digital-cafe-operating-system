@@ -7,6 +7,7 @@
 const { Router } = require('express');
 const authRoutes = require('./auth.routes');
 const kitchenRoutes = require('./kitchen.routes');
+const customerRoutes = require('./customer.routes');
 
 const router = Router();
 
@@ -18,10 +19,10 @@ router.get('/health', (req, res) => {
 // --- Live modules -------------------------------------------------------
 router.use('/auth', authRoutes);
 router.use('/kitchen', kitchenRoutes);
+router.use('/customer', customerRoutes);
 
 // --- Future module stubs (no business logic yet) ---------------------------
 const MODULES = [
-  'customer',
   'orders',
   'owner',
   'menu',
