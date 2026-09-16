@@ -326,7 +326,7 @@ model Bill {
   restaurant      Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
   tableId         String        @db.Uuid
   table           Table         @relation(fields: [tableId], references: [id], onDelete: Restrict)
-  diningSessionId String        @db.Uuid
+  diningSessionId String        @db.Uuid @unique
   diningSession   DiningSession @relation(fields: [diningSessionId], references: [id], onDelete: Restrict)
   billNumber      String        @unique
   subtotal        Decimal       @db.Decimal(10, 2)
@@ -342,7 +342,6 @@ model Bill {
 
   @@index([restaurantId])
   @@index([tableId])
-  @@index([diningSessionId])
   @@index([status])
 }
 

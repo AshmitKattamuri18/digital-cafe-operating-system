@@ -172,6 +172,29 @@ Stacks appear only outside production; malformed JSON → 400.
   Customer kiosks connect as guests for now; session-scoped customer socket
   auth arrives in a later step.
 
+
+## Billing module
+
+Customer-facing billing uses the `sessionToken` as the credential (same
+pattern as the customer dining module). Staff can look up bills by id.
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/billing/session/:sessionToken` | Running bill — aggregates all orders in the active session |
+| POST | `/billing/session/:sessionToken/finalize` | Finalize the running bill → create a `Bill` record (UNPAID) |
+| GET | `/billing/:id` | Staff: view bill by id (requires `OWNER` or `KITCHEN` role) |
+
+- Running bill is computed server-side from `OrderItem.unitPrice` snapshots
+  (preserves historical menu pricing; a later price change does not alter
+  an already-placed order).
+- Subtotal, GST (5%, whole-rupee rounding), and grand total are always
+  recomputed from the DB — client-supplied values are never accepted.
+- Finalization is transaction-safe: a Prisma transaction creates the `Bill`
+  and checks for duplicates. A session can have exactly one Bill.
+- Finalizing creates a `Bill` (status `UNPAID`) but does **not** release the
+  table or mark the session as paid — payment/UPI is a separate module.
+- Socket.IO: `bill:finalized` emits to `session:<token>`, `kitchen`, and
+  `owner` rooms after the DB transaction commits.
 ## Kitchen module
 
 All endpoints require `Authorization: Bearer <token>` with `KITCHEN` or `OWNER`

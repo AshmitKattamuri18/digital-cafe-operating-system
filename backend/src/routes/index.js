@@ -1,8 +1,15 @@
+// Central API router — mounted at /api in app.js.
+// Live modules: auth, kitchen, customer, billing, tables.
+// Remaining module namespaces stay stubbed with a
+// 501 "not implemented" responder until their step.
+
 const { Router } = require('express');
 
 const authRoutes = require('./auth.routes');
 const kitchenRoutes = require('./kitchen.routes');
 const tableRoutes = require('./table.routes');
+const customerRoutes = require('./customer.routes');
+const billingRoutes = require('./billing.routes');
 
 const router = Router();
 
@@ -16,13 +23,14 @@ router.get('/health', (req, res) => {
 router.use('/auth', authRoutes);
 router.use('/kitchen', kitchenRoutes);
 router.use('/tables', tableRoutes);
+router.use('/customer', customerRoutes);
+router.use('/billing', billingRoutes);
 
+// --- Future module stubs (no business logic yet) -----------------------
 const MODULES = [
-  'customer',
   'orders',
   'owner',
   'menu',
-  'bills',
   'payments',
   'expenses',
   'analytics',
