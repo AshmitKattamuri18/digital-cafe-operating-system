@@ -1,5 +1,5 @@
-// Central API router — mounted at /api in app.js.
-// Live modules: auth, kitchen, customer, billing, tables.
+// Central API router â€” mounted at /api in app.js.
+// Live modules: auth, kitchen, customer, billing, tables, payments.
 // Remaining module namespaces stay stubbed with a
 // 501 "not implemented" responder until their step.
 
@@ -10,14 +10,12 @@ const kitchenRoutes = require('./kitchen.routes');
 const tableRoutes = require('./table.routes');
 const customerRoutes = require('./customer.routes');
 const billingRoutes = require('./billing.routes');
+const paymentRoutes = require('./payment.routes');
 
 const router = Router();
 
 router.get('/health', (req, res) => {
-  res.json({
-    success: true,
-    message: 'Digital Cafe OS backend is running',
-  });
+  res.json({ success: true, message: 'Digital Cafe OS backend is running' });
 });
 
 router.use('/auth', authRoutes);
@@ -25,13 +23,13 @@ router.use('/kitchen', kitchenRoutes);
 router.use('/tables', tableRoutes);
 router.use('/customer', customerRoutes);
 router.use('/billing', billingRoutes);
+router.use('/payments', paymentRoutes);
 
 // --- Future module stubs (no business logic yet) -----------------------
 const MODULES = [
   'orders',
   'owner',
   'menu',
-  'payments',
   'expenses',
   'analytics',
   'qr',

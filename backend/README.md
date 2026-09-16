@@ -197,8 +197,107 @@ pattern as the customer dining module). Staff can look up bills by id.
   `owner` rooms after the DB transaction commits.
 ## Kitchen module
 
-All endpoints require `Authorization: Bearer <token>` with `KITCHEN` or `OWNER`
-role (owners oversee the pass). Base path: `/api/kitchen`.
+## Payment module
+
+Customer-facing payment uses the `sessionToken` as the credential (same
+pattern as the customer dining/billing modules). Staff can look up payments by id.
+
+### Endpoints
+
+| Method | Endpoint | Auth | Purpose |
+| ------ | -------- | ---- | ------- |
+| POST | `/payments/session/:sessionToken` | sessionToken | Initiate payment → creates PENDING payment |
+| POST | `/payments/session/:sessionToken/verify` | sessionToken | Verify payment → marks SUCCESSFUL (dev/mock) |
+| POST | `/payments/session/:sessionToken/cancel/:paymentId` | sessionToken | Cancel a pending payment |
+| POST | `/payments/session/:sessionToken/fail/:paymentId` | sessionToken | Mark a pending payment as failed |
+| GET | `/payments/bill/:billId` | OWNER, KITCHEN | List payments for a bill |
+| GET | `/payments/:id` | OWNER, KITCHEN | Get a single payment by id |
+
+### Request/response examples
+
+**Initiate payment**
+```bash
+curl -X POST http://localhost:5000/api/payments/session/YOUR_SESSION_TOKEN \
+  -H "Content-Type: application/json" \
+  -d '{"method":"UPI"}'
+# 201 → {success:true, message:"Payment initiated.", payment:{paymentId, billId, amount, method, status:"PENDING"}}
+```
+
+**Verify payment (development/mock)**
+```bash
+curl -X POST http://localhost:5000/api/payments/session/YOUR_SESSION_TOKEN/verify \
+  -H "Content-Type: application/json" \
+  -d '{"transactionId":"upi-txn-123"}'
+# 200 → {success:true, payment:{paymentId, status:"SUCCESSFUL", transactionId, completedAt}}
+```
+
+**Cancel payment**
+```bash
+curl -X POST http://localhost:5000/api/payments/session/YOUR_SESSION_TOKEN/cancel/PAYMENT_ID \
+  -H "Content-Type: application/json" -d '{}'
+```
+
+**Fail payment**
+```bash
+curl -X POST http://localhost:5000/api/payments/session/YOUR_SESSION_TOKEN/fail/PAYMENT_ID \
+  -H "Content-Type: application/json" -d '{"reason":"Insufficient funds"}'
+```
+
+### Security invariants
+
+- **Amount is always derived from `Bill.total`** — client-supplied amounts are never accepted.
+- Payment can only be initiated for a **COMPLETED** session (bill finalized).
+- A customer can only access their own session's payment — cross-session access returns 404.
+- Staff endpoints are gated by JWT + role.
+
+### Development/mock verification — NOT real UPI
+
+> ⚠️ **Important**: Payment verification uses a **development/mock path**. There is no
+> real UPI/bank gateway integration. In `NODE_ENV !== 'production'`, verification
+> always succeeds and logs `[DEVELOPMENT MODE] Payment verification simulated.`.
+> The `transactionId` is stored on the payment record but no actual bank call is made.
+> Replace this with a real gateway callback handler before production use.
+
+### Payment state machine
+
+```
+Payment:
+  INITIATED/PENDING → SUCCESSFUL  (on verifyPayment)
+  PENDING            → FAILED      (on failPayment)
+  PENDING            → CANCELLED   (on cancelPayment)
+  (SUCCESSFUL cannot be changed)
+```
+
+### Table release (only on successful payment)
+
+Atomic transaction (all-or-nothing):
+```
+Payment.status   PENDING  → SUCCESSFUL
+Bill.status      UNPAID   → PAID
+Table.status     OCCUPIED → AVAILABLE
+DiningSession    COMPLETED (unchanged)
+```
+
+Failed/cancelled payments do **not** release the table.
+
+### Concurrency safety
+
+- Two simultaneous `verifyPayment` calls: exactly one succeeds, the other receives
+  404 "No pending payment found" (the payment is already SUCCESSFUL).
+- The `transactionId` unique constraint also guards against double-verification.
+- `initiatePayment` is idempotent: calling it again returns the existing PENDING payment.
+
+### Socket.IO events (after DB transaction commits)
+
+| Event | Rooms | Trigger |
+| ----- | ----- | ------- |
+| `payment:initiated` | session, kitchen, owner | payment created |
+| `payment:verified` | session, kitchen, owner | payment SUCCESSFUL |
+| `table:status-changed` | session, kitchen, owner | table released |
+
+Socket emission is non-blocking and errors are caught (DB commit is never rolled back due to a failed emit).
+
+## Kitchen module
 
 | Method | Endpoint | Purpose |
 | ------ | -------- | ------- |

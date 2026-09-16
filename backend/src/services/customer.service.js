@@ -61,21 +61,41 @@ async function resolveTable({ qrToken, tableNumber }) {
 async function startSession({ qrToken, tableNumber }) {
   const { table } = await resolveTable({ qrToken, tableNumber });
 
-  const existing = await prisma.diningSession.findFirst({
-    where: { tableId: table.id, status: 'ACTIVE' },
-    include: { table: true },
-    orderBy: { startedAt: 'desc' },
-  });
-  if (existing) return { created: false, session: toSessionPayload(existing) };
+  // Atomic: create session and mark table OCCUPIED together.
+  // If either fails, neither change persists.
+  // Note: we must refetch the table after updating it — Prisma does not
+  // refresh included relations after mutations inside a transaction, so
+  // session.table would be stale and show AVAILABLE instead of OCCUPIED.
+  const { session, isNew } = await prisma.$transaction(async (tx) => {
+    const existing = await tx.diningSession.findFirst({
+      where: { tableId: table.id, status: 'ACTIVE' },
+      include: { table: true },
+      orderBy: { startedAt: 'desc' },
+    });
+    if (existing) return { session: existing, isNew: false };
 
-  // NOTE: check-then-create can double-create under exact-concurrent scans.
-  // A partial unique index (tableId WHERE status='ACTIVE') is the later-step
-  // hardening; the single-café scan flow makes collisions unlikely.
-  const session = await prisma.diningSession.create({
-    data: { restaurantId: table.restaurantId, tableId: table.id, sessionToken: randomUUID(), status: 'ACTIVE' },
-    include: { table: true },
+    const created = await tx.diningSession.create({
+      data: {
+        restaurantId: table.restaurantId,
+        tableId: table.id,
+        sessionToken: randomUUID(),
+        status: 'ACTIVE',
+      },
+      include: { table: true },
+    });
+
+    await tx.table.update({
+      where: { id: table.id },
+      data: { status: 'OCCUPIED' },
+    });
+
+    // Refetch table so the returned session.table shows current OCCUPIED status
+    const updatedTable = await tx.table.findUnique({ where: { id: table.id } });
+
+    return { session: { ...created, table: updatedTable }, isNew: true };
   });
-  return { created: true, session: toSessionPayload(session) };
+
+  return { created: isNew, session: toSessionPayload(session) };
 }
 
 async function requireSession(sessionToken) {

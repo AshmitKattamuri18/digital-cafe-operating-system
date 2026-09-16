@@ -19,6 +19,8 @@ const SOCKET_EVENTS = {
   PAYMENT_STATUS_CHANGED: 'payment:status-changed',
   OWNER_DASHBOARD_UPDATED: 'owner:dashboard-updated',
   BILL_FINALIZED: 'bill:finalized',
+  PAYMENT_INITIATED: 'payment:initiated',
+  PAYMENT_VERIFIED: 'payment:verified',
 };
 
 const ROOM = {
