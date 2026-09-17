@@ -452,6 +452,73 @@ KITCHEN is not permitted. Single-café: `restaurantId` is always derived from th
 | `expense:updated` | `{expense}` | `owner` | expense updated |
 | `expense:deleted` | `{expenseId}` | `owner` | expense deleted |
 
+## Analytics & Reports module (Owner only, READ-ONLY)
+
+> JSON aggregates only — no PDF/Excel export in this module.
+> Real-time socket events are not added; the owner dashboard fetches on demand.
+
+### Authorization
+
+All endpoints require `Authorization: Bearer <JWT>` with `role: OWNER`.
+Single-café: `restaurantId` is always derived from the JWT. KITCHEN is rejected.
+
+### Date range
+
+All endpoints accept optional query params:
+
+- `fromDate=YYYY-MM-DD`
+- `toDate=YYYY-MM-DD`
+
+Rules:
+- Strict `YYYY-MM-DD` regex; malformed dates → 400.
+- `fromDate <= toDate` required; otherwise 400.
+- Both omitted → default to current calendar month (UTC).
+- Only `fromDate` → through today (UTC).
+- Only `toDate` → 30 days before through `toDate`.
+- Dates are interpreted as UTC calendar days, matching Postgres `@db.Date` (Expense.date) and `DateTime` (Order.createdAt, Payment.completedAt).
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/analytics/overview` | Compact summary for the selected period |
+| GET | `/analytics/sales` | Daily + aggregate sales series |
+| GET | `/analytics/orders` | Order status + daily counts |
+| GET | `/analytics/menu-performance` | Item + category sales from snapshots |
+| GET | `/analytics/expenses` | Expense totals by category + daily |
+| GET | `/analytics/reports` | Combined report-ready aggregate |
+
+### Metric definitions
+
+| Metric | Definition |
+| ------ | ---------- |
+| `revenue` | `SUM(Payment.amount) WHERE Payment.status = SUCCESSFUL AND bill.restaurantId matches` |
+| `orderCount` | `COUNT(Order) WHERE createdAt in range` (all orders, paid or not) |
+| `paidCount` | Count of Orders whose bill has been PAID with `paidAt` in range |
+| `averageOrderValue` | `SUM(Order.total) / COUNT(Order)` — over ALL orders in range (population: orderCount). May include unpaid orders. |
+| `averagePaidOrderValue` | `SUM(Order.total) / paidCount` — population matches `revenue` (only orders whose bill is PAID within range). The AOV to use when paired with `revenue`. |
+| `expenses` | `SUM(Expense.amount) WHERE date in range` |
+| `netAfterRecordedExpenses` | `revenue - expenses` (labelled explicitly; NOT a profit figure — does not include COGS, staff costs from orders, etc.) |
+| `item sales` | Aggregated from `OrderItem.unitPrice`/`itemTotal` **snapshots**, never current `MenuItem.sellingPrice`. Items deleted/deactivated after being ordered still report historical sales. |
+| `orderByStatus` | Prisma `groupBy` over `Order.status` |
+| `paidBills` | `COUNT(Bill WHERE status = PAID AND paidAt in range)` |
+| `tableCoverage` | `distinct(tableId from Order in range) / total tables`. **This is coverage / activity, NOT occupancy-duration utilization** — the current schema does not store per-table occupied duration history. True time-based utilization would require `occupiedAt`/`vacatedAt` columns which are not in the schema. |
+| `successfulPayments` | Count of `Payment.status = SUCCESSFUL` in range |
+
+### Money safety
+
+- All amounts are `Decimal(10,2)` in the DB.
+- Service uses `Prisma.Decimal` for new values and `Number(decimal)` for read aggregates.
+- No floating-point arithmetic on authoritiative money; only for ratio/percentage displays.
+- Historical `OrderItem.unitPrice`/`itemTotal` are immutable snapshots; never re-derived from current menu prices.
+
+### Security
+
+- All queries scoped to `req.user.restaurantId`.
+- Client cannot supply `restaurantId` (validator strict mode ignores unknown fields).
+- Cross-tenant queries return zero aggregates (no leak).
+- No `sessionToken`, password hashes, or payment secrets exposed.
+
 ## Kitchen module
 
 | Method | Endpoint | Purpose |
