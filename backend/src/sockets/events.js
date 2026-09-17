@@ -15,6 +15,7 @@ const SOCKET_EVENTS = {
   WAITER_REQUEST_UPDATED: 'waiter:request-updated',
   TABLE_STATUS_CHANGED: 'table:status-changed',
   MENU_AVAILABILITY_CHANGED: 'menu:availability-changed',
+  MENU_UPDATED: 'menu:updated',
   PAYMENT_ASSISTANCE_REQUESTED: 'payment:assistance-requested',
   PAYMENT_STATUS_CHANGED: 'payment:status-changed',
   OWNER_DASHBOARD_UPDATED: 'owner:dashboard-updated',

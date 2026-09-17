@@ -347,6 +347,54 @@ They receive all events already emitted to `owner` (see Payment, Kitchen modules
 No new socket events were added — existing `payment:initiated`, `payment:verified`,
 `table:status-changed`, `order:status-changed`, and `bill:finalized` cover owner visibility.
 
+## Menu Management module (Owner only)
+
+> Analytics, expense management, QR generation, and report exports are intentionally deferred.
+
+### Authorization
+
+All endpoints require `Authorization: Bearer <JWT>` with `role: OWNER`.
+KITCHEN is not permitted. Single-café: `restaurantId` is always derived from the JWT.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/menu/categories` | List all categories with item counts |
+| POST | `/menu/categories` | Create a category (409 if name duplicates) |
+| PATCH | `/menu/categories/:id` | Update name, description, displayOrder, isActive |
+| DELETE | `/menu/categories/:id` | Delete (409 if items exist; DB-level `onDelete: Restrict`) |
+| GET | `/menu/items` | List items. `?categoryId=&isAvailable=true\|false` |
+| POST | `/menu/items` | Create an item |
+| GET | `/menu/items/:id` | Get one item |
+| PATCH | `/menu/items/:id` | Update any field |
+| DELETE | `/menu/items/:id` | Delete (409 if used in historical orders; use isAvailable=false instead) |
+
+### Price history invariant
+
+Changing `sellingPrice` on a MenuItem does **not** alter `OrderItem.unitPrice` or
+`OrderItem.itemTotal` for already-placed orders. The customer order flow always reads
+`MenuItem.sellingPrice` fresh from the DB at order time and stores a price snapshot.
+
+### Availability invariant
+
+When `isAvailable = false`, the customer order creation service immediately rejects
+attempts to order that item (409 `"..." is currently unavailable.`). No client-side
+toggle can bypass this check.
+
+### Deletion constraints
+
+- **Category with items**: Delete returns 409. Remove or reassign items first.
+- **MenuItem used in orders**: Delete returns 409. Set `isAvailable = false` instead.
+  Historical `OrderItem` records are preserved and never deleted.
+
+### Socket.IO events
+
+| Event | Payload | Rooms | Trigger |
+| ----- | ------- | ----- | ------- |
+| `menu:updated` | `{type, action, (item\|category)}` | `owner` | Any structural menu change |
+| `menu:availability-changed` | `{itemId, isAvailable}` | `owner` | Availability toggle |
+
 ## Kitchen module
 
 | Method | Endpoint | Purpose |
