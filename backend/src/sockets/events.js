@@ -25,6 +25,7 @@ const SOCKET_EVENTS = {
   BILL_FINALIZED: 'bill:finalized',
   PAYMENT_INITIATED: 'payment:initiated',
   PAYMENT_VERIFIED: 'payment:verified',
+  QR_REGENERATED: 'qr:regenerated',
 };
 
 const ROOM = {

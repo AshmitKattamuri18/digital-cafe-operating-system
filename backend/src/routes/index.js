@@ -15,6 +15,7 @@ const ownerRoutes = require('./owner.routes');
 const menuRoutes = require('./menu.routes');
 const expenseRoutes = require('./expense.routes');
 const analyticsRoutes = require('./analytics.routes');
+const qrRoutes = require('./qr.routes');
 
 const router = Router();
 
@@ -32,11 +33,11 @@ router.use('/owner', ownerRoutes);
 router.use('/menu', menuRoutes);
 router.use('/expenses', expenseRoutes);
 router.use('/analytics', analyticsRoutes);
+router.use('/qr', qrRoutes);
 
 // --- Future module stubs (no business logic yet) -----------------------
 const MODULES = [
   'orders',
-  'qr',
   'waiter-requests',
 ];
 

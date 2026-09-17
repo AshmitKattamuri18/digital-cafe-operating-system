@@ -519,6 +519,105 @@ Rules:
 - Cross-tenant queries return zero aggregates (no leak).
 - No `sessionToken`, password hashes, or payment secrets exposed.
 
+## QR Management module (Owner only)
+
+> Reuses the existing `Table.qrToken` column — no schema changes required.
+>
+> **Architectural note (important):** The active frontend
+> `OwnerQrPage` (`src/pages/owner/OwnerQrPage.tsx`) encodes the
+> **table number**, not the qrToken, into the physical QR code:
+> `${FRONTEND_BASE_URL}/customer/menu?table=<tableNumber>`. The customer
+> hook (`src/hooks/useTableContext.ts`) reads `?table=` and resolves the
+> table by number. **Therefore rotating `Table.qrToken` does NOT
+> invalidate the physical QR code printed on a table** — that QR encodes
+> the table number, which is unchanged. The `qrToken` field is a
+> server-side credential, preserved here for future rotated-QR flows and
+> for any alternative QR-payload frontend, but it does not gate entry
+> via the current printed QR.
+
+### Authorization
+
+All endpoints require `Authorization: Bearer <JWT>` with `role: OWNER`.
+Single-café: `restaurantId` is always derived from the JWT.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/qr` | List QR info for all 20 tables |
+| GET | `/qr/:tableId` | Get QR info for one table |
+| POST | `/qr/:tableId/regenerate` | Rotate the table's backend `qrToken` |
+
+### Response payload
+
+```json
+{
+  "tableId": "uuid",
+  "tableNumber": 5,
+  "status": "AVAILABLE",
+  "qrToken": "uuid-v4",
+  "customerUrl": "http://localhost:5173/customer/menu?table=5"
+}
+```
+
+`customerUrl` is the URL of the actual physical QR code — it encodes
+the table number, not the qrToken.
+
+### Customer URL format
+
+`${FRONTEND_BASE_URL}/customer/menu?table=<tableNumber>`
+
+This is the URL of the physical QR code. It matches the active frontend
+`OwnerQrPage` exactly.
+
+### QR token security
+
+- Tokens are generated via `crypto.randomUUID()` (UUID v4) — opaque, 36 chars.
+- Generated fresh on each regeneration; collisions are extremely rare and
+  retried up to 5 times before erroring.
+- Tokens are stored in `Table.qrToken` (`@unique`) — no parallel identifier.
+- **After rotation, the old qrToken value is no longer valid** for the
+  backend `customer.service` `qrToken` lookup path (the DB row no longer
+  carries it). However, the physical printed QR (which encodes
+  `tableNumber`) continues to resolve the table and create sessions.
+
+### Regeneration behavior
+
+Regenerating a table's `qrToken` is a **backend-token rotation**. It updates
+`Table.qrToken` only. It does NOT:
+
+- delete or modify `DiningSession` records
+- change `Table.status`
+- modify orders, bills, or payments
+- invalidate existing `sessionToken`s
+- invalidate the physical printed QR (which encodes the unchanged tableNumber)
+
+Already-running customer sessions continue via their opaque `sessionToken`.
+
+### When to use this endpoint
+
+The `/regenerate` endpoint is useful when:
+
+- The backend needs to invalidate a previously-issued `qrToken` value
+  (e.g. compromised internal use of the token).
+- A future frontend rolls out QR-payload-by-qrToken support — only then
+  will rotation invalidate the customer-facing URL.
+
+It is NOT sufficient on its own to invalidate a currently-printed QR
+code in the active frontend, because the active QR encodes the table
+number. To invalidate a printed QR, replace the printed QR code itself
+(reprint with the new URL).
+
+### Socket.IO events
+
+| Event | Payload | Rooms | Trigger |
+| ----- | ------- | ----- | ------- |
+| `qr:regenerated` | `{tableId, tableNumber}` | `owner` | qrToken rotated |
+
+The new `qrToken` itself is never placed in the socket payload (sockets
+are public to owner sockets and tokens are sensitive enough not to
+broadcast).
+
 ## Kitchen module
 
 | Method | Endpoint | Purpose |
