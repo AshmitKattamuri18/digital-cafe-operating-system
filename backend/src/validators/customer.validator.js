@@ -42,6 +42,21 @@ const sessionOrdersQuerySchema = z.object({ sessionToken: z.string().min(1, 'ses
 const orderIdParam = z.object({ id: z.string().uuid('Invalid order id') });
 const sessionTokenQuery = z.object({ sessionToken: z.string().min(1, 'sessionToken is required') }).strict();
 
+// Waiter request schemas. Strict — clients supply only sessionToken + type
+// (+ optional message). restaurantId/tableId/status/timestamps are derived
+// server-side from the verified dining session.
+const WAITER_REQUEST_TYPES = ['WAITER', 'PAYMENT_ASSISTANCE'];
+
+const waiterRequestCreateSchema = z
+  .object({
+    sessionToken: z.string().min(1, 'sessionToken is required'),
+    type: z.enum(WAITER_REQUEST_TYPES, { errorMap: () => ({ message: 'Invalid waiter request type' }) }),
+    message: z.string().max(MAX_NOTE_LENGTH, 'Message too long').optional(),
+  })
+  .strict();
+
+const waiterRequestListQuerySchema = z.object({ sessionToken: z.string().min(1, 'sessionToken is required') }).strict();
+
 module.exports = {
   sessionStartSchema,
   sessionTokenParam,
@@ -50,4 +65,7 @@ module.exports = {
   sessionOrdersQuerySchema,
   orderIdParam,
   sessionTokenQuery,
+  waiterRequestCreateSchema,
+  waiterRequestListQuerySchema,
+  WAITER_REQUEST_TYPES,
 };

@@ -325,6 +325,66 @@ async function getSessionOrder(sessionToken, orderId) {
   return toCustomerOrder(order);
 }
 
+// --- waiter requests -------------------------------------------------------
+//
+// Customer-facing waiter requests. The sessionToken in the body/query is the
+// sole authority; restaurantId/tableId/status/timestamps are always derived
+// from the verified DiningSession row. The customer cannot choose scope.
+
+function toWaiterRequestPayload(req) {
+  return {
+    id: req.id,
+    type: req.type,
+    status: req.status,
+    message: req.message,
+    tableId: req.tableId,
+    diningSessionId: req.diningSessionId,
+    createdAt: req.createdAt,
+    acknowledgedAt: req.acknowledgedAt,
+    resolvedAt: req.resolvedAt,
+  };
+}
+
+async function createWaiterRequest({ sessionToken, type, message }) {
+  const session = await requireSession(sessionToken);
+  if (session.status !== 'ACTIVE') {
+    throw new AppError('This dining session is no longer active.', 409);
+  }
+
+  const created = await prisma.waiterRequest.create({
+    data: {
+      restaurantId: session.restaurantId,
+      tableId: session.tableId,
+      diningSessionId: session.id,
+      type,
+      message: message ? message.trim() : null,
+      status: 'PENDING',
+    },
+  });
+
+  // Emit AFTER persistence. We import lazily to avoid a require cycle
+  // (kitchen.service already requires customer.service indirectly).
+  const { notifyWaiterRequestCreated } = require('./kitchen.service');
+  notifyWaiterRequestCreated({
+    id: created.id,
+    type: created.type,
+    status: created.status,
+    tableId: created.tableId,
+    diningSessionId: created.diningSessionId,
+  });
+
+  return toWaiterRequestPayload(created);
+}
+
+async function listSessionWaiterRequests(sessionToken) {
+  const session = await requireSession(sessionToken);
+  const requests = await prisma.waiterRequest.findMany({
+    where: { diningSessionId: session.id },
+    orderBy: { createdAt: 'desc' },
+  });
+  return requests.map(toWaiterRequestPayload);
+}
+
 module.exports = {
   startSession,
   getSessionContext,
@@ -332,4 +392,6 @@ module.exports = {
   createOrder,
   listSessionOrders,
   getSessionOrder,
+  createWaiterRequest,
+  listSessionWaiterRequests,
 };

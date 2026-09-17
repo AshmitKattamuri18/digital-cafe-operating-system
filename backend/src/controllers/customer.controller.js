@@ -36,4 +36,15 @@ async function getOrder(req, res) {
   return successResponse(res, { message: 'Order details', order });
 }
 
-module.exports = { startSession, getSession, getMenu, createOrder, listOrders, getOrder };
+async function createWaiterRequest(req, res) {
+  const { sessionToken, type, message } = req.body;
+  const request = await customerService.createWaiterRequest({ sessionToken, type, message });
+  return successResponse(res, { message: 'Waiter request created', request }, 201);
+}
+
+async function listWaiterRequests(req, res) {
+  const requests = await customerService.listSessionWaiterRequests(req.query.sessionToken);
+  return successResponse(res, { message: 'Session waiter requests', requests, count: requests.length });
+}
+
+module.exports = { startSession, getSession, getMenu, createOrder, listOrders, getOrder, createWaiterRequest, listWaiterRequests };

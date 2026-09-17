@@ -38,7 +38,6 @@ router.use('/qr', qrRoutes);
 // --- Future module stubs (no business logic yet) -----------------------
 const MODULES = [
   'orders',
-  'waiter-requests',
 ];
 
 const notImplemented = (moduleName) => (req, res) => {

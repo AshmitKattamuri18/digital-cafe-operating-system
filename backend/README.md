@@ -653,6 +653,8 @@ broadcast).
 | POST | `/customer/orders` | Body `{sessionToken, items:[{menuItemId, quantity, notes?}]}` → 201, totals computed server-side |
 | GET | `/customer/orders?sessionToken=` | Orders of one session, newest first |
 | GET | `/customer/orders/:id?sessionToken=` | One order — 404 unless it belongs to the session |
+| POST | `/customer/waiter-requests` | Body `{sessionToken, type, message?}` → create a waiter request for the current session/table |
+| GET | `/customer/waiter-requests?sessionToken=` | All waiter requests for the current session, newest first |
 
 - Order math (paise integers, GST 5% rounded — identical to frontend `lib/cart.ts`):
   totals, GST and snapshots come from `MenuItem` rows re-read at order time.
@@ -664,6 +666,73 @@ broadcast).
 - Known limitation: no idempotency key exists on `Order` (schema unchanged by
   design), so a blind client retry creates a second order — the frontend must
   disable double-submit and confirm via `GET /orders` before resending.
+
+## Waiter Requests module
+
+The waiter-requests endpoints are split across the customer surface (public,
+sessionToken-authorized) and the kitchen surface (KITCHEN/OWNER JWT).
+
+### Customer endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| POST | `/customer/waiter-requests` | Body `{sessionToken, type: 'WAITER'\|'PAYMENT_ASSISTANCE', message?}` → 201 |
+| GET | `/customer/waiter-requests?sessionToken=` | Own session's waiter requests, newest first |
+
+- The sessionToken is the sole authority. `restaurantId`, `tableId`, `status`,
+  and timestamps are derived server-side from the verified `DiningSession`.
+  The validator is strict — unknown body fields (e.g. `restaurantId`,
+  `tableId`, `status`) are rejected.
+- An inactive (`COMPLETED`/`CANCELLED`) dining session cannot create a
+  new waiter request — the call returns 409.
+- The list endpoint never returns another session's requests — `requireSession`
+  resolves the dining session, and the query is scoped by `diningSessionId`.
+
+### Kitchen / staff endpoints
+
+These are part of the existing Kitchen module and require `KITCHEN` or `OWNER`
+JWT. They were already implemented by the kitchen module and reused here
+without modification.
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/kitchen/requests?status=` | List waiter requests. Default: `PENDING,ACKNOWLEDGED`. `status` accepts a comma-separated subset of the `WaiterRequestStatus` enum. |
+| PATCH | `/kitchen/requests/:id` | Body `{action: 'acknowledge'\|'resolve'}` — transition a request. |
+
+### State machine
+
+```
+PENDING ──acknowledge──▶ ACKNOWLEDGED ──resolve──▶ RESOLVED
+   │                                                    │
+   └──────────────── resolve ──────────────────────────▶│
+                                                       │
+   Any transition from RESOLVED (or CANCELLED) returns 409.
+```
+
+- `PENDING → ACKNOWLEDGED`: staff acknowledges.
+- `PENDING → RESOLVED` and `ACKNOWLEDGED → RESOLVED`: both allowed (staff may
+  resolve directly without first acknowledging).
+- `RESOLVED → ACKNOWLEDGED`, `RESOLVED → RESOLVED`: rejected with 409.
+- `ACKNOWLEDGED → ACKNOWLEDGED`: rejected with 409.
+
+### Ownership / security
+
+- Cross-restaurant access returns 404 (no leak). The `where` clause always
+  carries `restaurantId: req.user.restaurantId` for staff endpoints and
+  `diningSessionId: <verified>` for customer endpoints.
+- Client-supplied `restaurantId`/`tableId` are not accepted by the validators
+  (`.strict()`). The service signature does not even read those fields.
+- The session must be `ACTIVE` to create a waiter request.
+
+### Socket.IO events
+
+| Event | Payload | Rooms | Trigger |
+| ----- | ------- | ----- | ------- |
+| `waiter:request-created` | `{id, type, status, tableId, diningSessionId}` | `kitchen`, `table:<id>` | Customer creates a request (emitted after DB persist) |
+| `waiter:request-updated` | `{requestId, type, status, tableId, tableNumber, diningSessionId}` | `kitchen`, `table:<id>` | Staff acknowledge or resolve (emitted after DB persist) |
+
+The emit is wrapped in the project's existing `safeEmit` helper so socket
+failures never roll back the database transaction.
 
 ## Two-developer conventions
 

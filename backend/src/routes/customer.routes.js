@@ -14,6 +14,8 @@ const {
   sessionOrdersQuerySchema,
   orderIdParam,
   sessionTokenQuery,
+  waiterRequestCreateSchema,
+  waiterRequestListQuerySchema,
 } = require('../validators/customer.validator');
 const customerController = require('../controllers/customer.controller');
 
@@ -48,6 +50,21 @@ router.get(
   '/orders/:id',
   validate({ params: orderIdParam, query: sessionTokenQuery }),
   asyncHandler(customerController.getOrder)
+);
+
+// Waiter requests — customer-facing. sessionToken in body (create) or
+// query (list) is the sole authority; ownership comes from the verified
+// DiningSession row.
+router.post(
+  '/waiter-requests',
+  customerLimiter,
+  validate({ body: waiterRequestCreateSchema }),
+  asyncHandler(customerController.createWaiterRequest)
+);
+router.get(
+  '/waiter-requests',
+  validate({ query: waiterRequestListQuerySchema }),
+  asyncHandler(customerController.listWaiterRequests)
 );
 
 module.exports = router;
