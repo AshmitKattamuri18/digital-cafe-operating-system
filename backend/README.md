@@ -297,6 +297,56 @@ Failed/cancelled payments do **not** release the table.
 
 Socket emission is non-blocking and errors are caught (DB commit is never rolled back due to a failed emit).
 
+## Owner Dashboard module
+
+> Analytics, expense management, menu CRUD, QR generation, and report exports are
+> intentionally deferred to later modules.
+
+### Authorization
+
+All endpoints require:
+- `Authorization: Bearer <JWT>` header
+- JWT `role` claim must be `OWNER`
+
+Single-café: `restaurantId` is always sourced from the JWT, never from the request.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/owner/dashboard` | Operational snapshot: table counts, active sessions/orders, order-status breakdown, bills-by-status, outstanding amount |
+| GET | `/owner/tables` | All 20 tables with status and active-session info |
+| GET | `/owner/sessions` | Dining sessions (active by default). `?status=ACTIVE,COMPLETED` |
+| GET | `/owner/orders` | Orders. `?status=PREPARING&tableNumber=3` |
+| GET | `/owner/bills` | Bills + payment status. `?status=UNPAID` |
+
+### Dashboard snapshot fields
+
+```json
+{
+  "tables": { "total": 20, "available": 14, "occupied": 6, ... },
+  "activeSessions": 6,
+  "activeOrders": 12,
+  "ordersByStatus": { "ORDER_PLACED": 3, "PREPARING": 5, "READY": 2, ... },
+  "billsByStatus": { "UNPAID": 2, "PAYMENT_PENDING": 1, "PAID": 8 },
+  "outstandingAmount": 2196.00
+}
+```
+
+### Security invariants
+
+- No `sessionToken` appears in any owner response.
+- Financial totals are always derived from the DB (`Order.subtotal/gst/total`, `Bill.total`).
+- Client-supplied `restaurantId`, totals, or ownership are never trusted.
+- `transactionId`, `providerReference`, and other payment secrets are never returned.
+
+### Socket.IO
+
+Owner sockets join the `owner` room automatically on authentication.
+They receive all events already emitted to `owner` (see Payment, Kitchen modules).
+No new socket events were added — existing `payment:initiated`, `payment:verified`,
+`table:status-changed`, `order:status-changed`, and `bill:finalized` cover owner visibility.
+
 ## Kitchen module
 
 | Method | Endpoint | Purpose |
