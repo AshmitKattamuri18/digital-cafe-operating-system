@@ -395,6 +395,63 @@ toggle can bypass this check.
 | `menu:updated` | `{type, action, (item\|category)}` | `owner` | Any structural menu change |
 | `menu:availability-changed` | `{itemId, isAvailable}` | `owner` | Availability toggle |
 
+## Expenses module (Owner only)
+
+> Analytics, reporting, charts, and profit calculations are intentionally deferred
+> to a future module. This module is a focused CRUD API for owner bookkeeping.
+
+### Authorization
+
+All endpoints require `Authorization: Bearer <JWT>` with `role: OWNER`.
+KITCHEN is not permitted. Single-café: `restaurantId` is always derived from the JWT.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/expenses` | List expenses. `?category=&fromDate=YYYY-MM-DD&toDate=YYYY-MM-DD` |
+| GET | `/expenses/:id` | Get one expense |
+| POST | `/expenses` | Create an expense |
+| PATCH | `/expenses/:id` | Update mutable fields (description, category, amount, date) |
+| DELETE | `/expenses/:id` | Delete an expense |
+
+### Request body (POST / PATCH)
+
+```json
+{
+  "description": "Ingredient purchase for weekend",
+  "category": "INGREDIENTS",
+  "amount": 1234.56,
+  "date": "2026-09-17"
+}
+```
+
+### Categories (must match the `ExpenseCategory` enum)
+
+`INGREDIENTS`, `ELECTRICITY`, `GAS`, `STAFF_SALARY`, `RENT`, `PACKAGING`, `MAINTENANCE`, `OTHER`.
+
+### Money & date handling
+
+- `amount` is stored as `Decimal(10, 2)` and rounded to 2 decimal places.
+- JS floating-point input (e.g. `0.1 + 0.2`) is rounded before persistence, never multiplied.
+- `date` is `YYYY-MM-DD` (Postgres `@db.Date`); no timezone shift.
+- Server never trusts client-supplied `restaurantId`; ownership is always JWT-derived.
+
+### Security invariants
+
+- All endpoints gated by `requireAuth` + `requireRole('OWNER')`.
+- Cross-restaurant access returns safe 404, never leaks the expense.
+- `restaurantId` cannot be reassigned via PATCH (validator strict mode ignores unknown fields).
+- No creator/owner FK exists in the schema — there is nothing to reassign.
+
+### Socket.IO events
+
+| Event | Payload | Rooms | Trigger |
+| ----- | ------- | ----- | ------- |
+| `expense:created` | `{expense}` | `owner` | expense created |
+| `expense:updated` | `{expense}` | `owner` | expense updated |
+| `expense:deleted` | `{expenseId}` | `owner` | expense deleted |
+
 ## Kitchen module
 
 | Method | Endpoint | Purpose |
