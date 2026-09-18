@@ -10,6 +10,8 @@ const AppError = require('../utils/AppError');
 const { GST_RATE_PCT, MAX_QTY_PER_ITEM } = require('../config/constants');
 const { getTimingMeta } = require('../utils/orderTiming');
 const { notifyNewOrder } = require('./kitchen.service');
+const { SOCKET_EVENTS } = require('../sockets/events');
+const { emitToKitchen, emitToOwner, emitToTable } = require('../sockets/emitters');
 
 let cachedRestaurant = null;
 async function getRestaurant() {
@@ -94,6 +96,31 @@ async function startSession({ qrToken, tableNumber }) {
 
     return { session: { ...created, table: updatedTable }, isNew: true };
   });
+
+  // Emit table-status change after persistence — kitchen + owner staff
+  // receive real-time updates so the dashboard reflects occupancy immediately.
+  try {
+    emitToKitchen(SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
+      tableId: table.id,
+      tableNumber: table.tableNumber,
+      status: 'OCCUPIED',
+      diningSessionId: session.id,
+    });
+    emitToOwner(SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
+      tableId: table.id,
+      tableNumber: table.tableNumber,
+      status: 'OCCUPIED',
+      diningSessionId: session.id,
+    });
+    emitToTable(table.id, SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
+      tableId: table.id,
+      tableNumber: table.tableNumber,
+      status: 'OCCUPIED',
+      diningSessionId: session.id,
+    });
+  } catch (err) {
+    console.error('[socket emit] table status changed (session start):', err.message);
+  }
 
   return { created: isNew, session: toSessionPayload(session) };
 }
