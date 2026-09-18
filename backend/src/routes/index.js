@@ -9,6 +9,7 @@ const authRoutes = require('./auth.routes');
 const kitchenRoutes = require('./kitchen.routes');
 const tableRoutes = require('./table.routes');
 const menuRoutes = require('./menu.routes');
+const orderRoutes = require('./order.routes');
 
 const router = Router();
 
@@ -22,11 +23,11 @@ router.use('/auth', authRoutes);
 router.use('/kitchen', kitchenRoutes);
 router.use('/tables', tableRoutes);
 router.use('/menu', menuRoutes);
+router.use('/orders', orderRoutes);
 
 // --- Future module stubs (no business logic yet) ---------------------------
 const MODULES = [
   'customer',
-  'orders',
   'owner',
   'bills',
   'payments',

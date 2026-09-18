@@ -36,6 +36,7 @@ const frontendOrigins = (
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+const gstRate = Number(process.env.GST_RATE || 0.05);
 
 module.exports = {
   // Current backend naming convention
@@ -45,6 +46,7 @@ module.exports = {
   jwtSecret,
   jwtExpiresIn,
   frontendOrigins,
+  gstRate,
 
   // Legacy compatibility for existing remote files
   NODE_ENV: nodeEnv,
@@ -53,4 +55,5 @@ module.exports = {
   JWT_SECRET: jwtSecret,
   JWT_EXPIRES_IN: jwtExpiresIn,
   CORS_ORIGIN: frontendOrigins,
+  GST_RATE: gstRate,
 };
