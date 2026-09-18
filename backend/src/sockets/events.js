@@ -15,9 +15,17 @@ const SOCKET_EVENTS = {
   WAITER_REQUEST_UPDATED: 'waiter:request-updated',
   TABLE_STATUS_CHANGED: 'table:status-changed',
   MENU_AVAILABILITY_CHANGED: 'menu:availability-changed',
+  MENU_UPDATED: 'menu:updated',
+  EXPENSE_CREATED: 'expense:created',
+  EXPENSE_UPDATED: 'expense:updated',
+  EXPENSE_DELETED: 'expense:deleted',
   PAYMENT_ASSISTANCE_REQUESTED: 'payment:assistance-requested',
   PAYMENT_STATUS_CHANGED: 'payment:status-changed',
   OWNER_DASHBOARD_UPDATED: 'owner:dashboard-updated',
+  BILL_FINALIZED: 'bill:finalized',
+  PAYMENT_INITIATED: 'payment:initiated',
+  PAYMENT_VERIFIED: 'payment:verified',
+  QR_REGENERATED: 'qr:regenerated',
 };
 
 const ROOM = {

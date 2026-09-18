@@ -1,50 +1,30 @@
-const dotenv = require('dotenv');
-
-dotenv.config();
-
-function required(name, fallback) {
-  if (process.env[name]) return process.env[name];
-
-  if (fallback !== undefined && process.env.NODE_ENV !== 'production') {
-    console.warn(`[config] ${name} not set — using development fallback.`);
-    return fallback;
-  }
-
-  throw new Error(`Missing required environment variable: ${name}`);
-}
+require('dotenv').config();
 
 const nodeEnv = process.env.NODE_ENV || 'development';
-const port = Number(process.env.PORT || 5000);
+const port = Number(process.env.PORT || 4000);
 
-const databaseUrl = required(
-  'DATABASE_URL',
-  'postgresql://postgres:postgres@localhost:5432/cafe_os?schema=public'
-);
+const databaseUrl = process.env.DATABASE_URL;
 
-const jwtSecret = required(
-  'JWT_SECRET',
-  'dev-only-change-me-before-production'
-);
+const jwtSecret = process.env.JWT_SECRET || 'dev-secret-change-me';
+const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '7d';
 
-const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '8h';
+const frontendBaseUrl =
+  process.env.FRONTEND_BASE_URL || 'http://localhost:3000';
 
-const frontendOrigins = (
-  process.env.FRONTEND_URL ||
-  process.env.CORS_ORIGIN ||
-  'http://localhost:5173'
-)
+const frontendOrigins = (process.env.CORS_ORIGIN || frontendBaseUrl)
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean);
+
 const gstRate = Number(process.env.GST_RATE || 0.05);
 
 module.exports = {
-  // Current backend naming convention
   nodeEnv,
   port,
   databaseUrl,
   jwtSecret,
   jwtExpiresIn,
+  frontendBaseUrl,
   frontendOrigins,
   gstRate,
 
