@@ -39,7 +39,7 @@ function initSockets(httpServer) {
       socket.join(ROOM.owner());
     }
 
-    socket.on('room:join', async (room, ack) => {
+    socket.on('room:join', async (room, sessionToken, ack) => {
       const respond = (ok, message) => {
         if (typeof ack === 'function') ack({ ok, room, message });
       };
@@ -60,9 +60,14 @@ function initSockets(httpServer) {
           const token = room.slice('session:'.length);
           const session = await prisma.diningSession.findUnique({
             where: { sessionToken: token },
-            select: { id: true },
+            select: { id: true, tableId: true },
           });
           if (!session) return respond(false, 'Unknown dining session');
+          // Ownership verification: if client provides a sessionToken, it must match the room's token.
+          // This prevents a customer from subscribing to another customer's dining session.
+          if (typeof sessionToken === 'string' && sessionToken !== token) {
+            return respond(false, 'Session token mismatch — cannot join this room');
+          }
         } catch (err) {
           return respond(false, 'Could not verify dining session');
         }

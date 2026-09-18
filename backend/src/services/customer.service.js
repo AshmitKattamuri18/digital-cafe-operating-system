@@ -211,7 +211,8 @@ function toCustomerOrder(order) {
     tableId: order.tableId,
     tableNumber: order.table ? order.table.tableNumber : null,
     diningSessionId: order.diningSessionId,
-    sessionToken: order.diningSession ? order.diningSession.sessionToken : null,
+    diningSession: order.diningSession ? { id: order.diningSession.id, status: order.diningSession.status, startedAt: order.diningSession.startedAt } : null,
+    statusHistory: (order.statusHistory || []).map(h => ({ status: h.status, timestamp: h.timestamp })),
     items: (order.items || []).map((i) => ({
       id: i.id,
       menuItemId: i.menuItem ? i.menuItem.id : null,
