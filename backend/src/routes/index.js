@@ -8,6 +8,7 @@ const { Router } = require('express');
 const authRoutes = require('./auth.routes');
 const kitchenRoutes = require('./kitchen.routes');
 const tableRoutes = require('./table.routes');
+const menuRoutes = require('./menu.routes');
 
 const router = Router();
 
@@ -20,13 +21,13 @@ router.get('/health', (req, res) => {
 router.use('/auth', authRoutes);
 router.use('/kitchen', kitchenRoutes);
 router.use('/tables', tableRoutes);
+router.use('/menu', menuRoutes);
 
 // --- Future module stubs (no business logic yet) ---------------------------
 const MODULES = [
   'customer',
   'orders',
   'owner',
-  'menu',
   'bills',
   'payments',
   'expenses',
