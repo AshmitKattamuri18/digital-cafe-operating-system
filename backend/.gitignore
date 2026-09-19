@@ -14,4 +14,6 @@ npm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Generated QR code images
 qr-codes/

@@ -1,3 +1,4 @@
+const targetUrl = `${env.frontendBaseUrl}/menu?table=${qrToken}`;
 // One-off setup script — NOT an HTTP endpoint. Run manually per restaurant:
 //   node scripts/generateTables.js <restaurantId> [count]
 //
@@ -36,7 +37,6 @@ async function main() {
     const qrToken = crypto.randomUUID();
 
     const table = await Table.create({ restaurantId, tableNumber, qrToken });
-
     const targetUrl = `${env.frontendBaseUrl}/menu?table=${qrToken}`;
     const filePath = path.join(outDir, `table-${tableNumber}.png`);
     await QRCode.toFile(filePath, targetUrl, { width: 400, margin: 2 });

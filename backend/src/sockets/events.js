@@ -1,16 +1,10 @@
-// Canonical Socket.IO event names + room keys. Future controllers/services
-// import these (never inline strings) so customer/kitchen/owner stay in sync.
-//
-// Room architecture:
-//   kitchen          — all KITCHEN staff (order feed, waiter requests)
-//   owner            — OWNER staff (dashboard updates; owners also join kitchen)
-//   table:<tableId>  — anyone viewing a specific table (customer kiosk joins
-//                      the table it sits at; refined with session scoping later)
-//   session:<token>  — a single dining session (running bill, payment status)
+// Canonical Socket.IO event names + room keys.
 
 const SOCKET_EVENTS = {
   NEW_ORDER: 'order:new',
+  ORDER_STATUS: 'order:status',
   ORDER_STATUS_CHANGED: 'order:status-changed',
+
   WAITER_REQUEST_CREATED: 'waiter:request-created',
   WAITER_REQUEST_UPDATED: 'waiter:request-updated',
   TABLE_STATUS_CHANGED: 'table:status-changed',
@@ -33,6 +27,8 @@ const ROOM = {
   owner: () => 'owner',
   table: (tableId) => `table:${tableId}`,
   session: (sessionToken) => `session:${sessionToken}`,
+  restaurantKitchen: (restaurantId) =>
+    `restaurant:${restaurantId}:kitchen`,
 };
 
 module.exports = { SOCKET_EVENTS, ROOM };

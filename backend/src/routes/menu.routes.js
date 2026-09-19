@@ -1,11 +1,11 @@
-// Owner menu management routes — mounted at /api/menu by routes/index.js.
-// All routes require OWNER role via JWT. Single-café: restaurantId
-// always comes from req.user, never from the request.
-
 const { Router } = require('express');
+
 const asyncHandler = require('../utils/asyncHandler');
 const requireAuth = require('../middleware/requireAuth');
 const requireRole = require('../middleware/requireRole');
+
+const menuController = require('../controllers/menu.controller');
+
 const validate = require('../middleware/validate');
 const {
   categoryCreateSchema,
@@ -16,14 +16,54 @@ const {
   itemIdParam,
   itemsQuerySchema,
 } = require('../validators/menu.validator');
-const menuController = require('../controllers/menu.controller');
+
+const customerValidate = require('../middleware/validation');
+const {
+  listMenuQuery,
+  listCategoriesQuery,
+} = require('../validators/menu.validators');
 
 const router = Router();
 
-// All menu routes: authenticate + require OWNER role
-router.use(requireAuth, requireRole('OWNER'));
+/*
+ * --------------------------------------------------------------------------
+ * CUSTOMER / PUBLIC MENU ROUTES
+ * --------------------------------------------------------------------------
+ * These routes are intentionally public so customers can browse the menu
+ * after scanning a table QR code.
+ */
 
-// --- categories -----------------------------------------------------------
+router.get(
+  '/',
+  customerValidate(listMenuQuery, 'query'),
+  menuController.listMenu
+);
+
+router.get(
+  '/categories',
+  customerValidate(listCategoriesQuery, 'query'),
+  menuController.listCustomerCategories
+);
+
+router.get(
+  '/items/:id',
+  menuController.getCustomerItem
+);
+
+router.get(
+  '/items/:id/availability',
+  menuController.getItemAvailability
+);
+
+/*
+ * --------------------------------------------------------------------------
+ * OWNER MENU MANAGEMENT ROUTES
+ * --------------------------------------------------------------------------
+ * All owner routes require authentication and OWNER role.
+ * restaurantId always comes from req.user.
+ */
+
+router.use(requireAuth, requireRole('OWNER'));
 
 router.post(
   '/categories',
@@ -38,7 +78,10 @@ router.get(
 
 router.patch(
   '/categories/:id',
-  validate({ params: categoryIdParam, body: categoryUpdateSchema }),
+  validate({
+    params: categoryIdParam,
+    body: categoryUpdateSchema,
+  }),
   asyncHandler(menuController.updateCategory)
 );
 
@@ -47,8 +90,6 @@ router.delete(
   validate({ params: categoryIdParam }),
   asyncHandler(menuController.deleteCategory)
 );
-
-// --- items ----------------------------------------------------------------
 
 router.post(
   '/items',
@@ -70,7 +111,10 @@ router.get(
 
 router.patch(
   '/items/:id',
-  validate({ params: itemIdParam, body: itemUpdateSchema }),
+  validate({
+    params: itemIdParam,
+    body: itemUpdateSchema,
+  }),
   asyncHandler(menuController.updateItem)
 );
 
