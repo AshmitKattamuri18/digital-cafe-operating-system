@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { Coffee, SearchX, TriangleAlert } from "lucide-react";
 import type { MenuItem } from "../../types";
-import { useMenu } from "../../store/menu";
 import { restaurant } from "../../data/restaurant";
 import { useTableContext } from "../../hooks/useTableContext";
+import { useCustomerMenu } from "../../hooks/useCustomerMenu";
 import { ALL_CATEGORIES, MenuCategoryNav } from "../../components/customer/MenuCategoryNav";
 import { MenuSearch } from "../../components/customer/MenuSearch";
 import { DietFilter, type DietFilterValue } from "../../components/customer/DietFilter";
@@ -24,40 +24,37 @@ const matchesDiet = (item: MenuItem, diet: DietFilterValue): boolean => {
    Cart / ordering arrive in later phases; this page stays read-only. */
 export function CustomerMenuPage() {
   const { tableDisplay } = useTableContext();
-  const { items: menuItems, categories: menuCategories } = useMenu();
+  const { categories: apiCategories, items: apiItems, loading: apiLoading, error: apiError, refetch } = useCustomerMenu();
   const [status, setStatus] = useState<LoadStatus>("loading");
-  const [loadCycle, setLoadCycle] = useState(0);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>(ALL_CATEGORIES);
   const [diet, setDiet] = useState<DietFilterValue>("all");
   const [selected, setSelected] = useState<MenuItem | null>(null);
 
   useEffect(() => {
-    setStatus("loading");
-    const t = window.setTimeout(() => {
+    if (!apiLoading && apiError) {
+      setStatus("error");
+    } else if (!apiLoading && !apiError) {
       setStatus("ready");
-    }, 550);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, [loadCycle]);
+    }
+  }, [apiLoading, apiError]);
 
   const counts = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const item of menuItems) map[item.categoryId] = (map[item.categoryId] ?? 0) + 1;
+    for (const item of apiItems) map[item.categoryId] = (map[item.categoryId] ?? 0) + 1;
     return map;
-  }, [menuItems]);
+  }, [apiItems]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return menuItems.filter((item) => {
+    return apiItems.filter((item) => {
       if (category !== ALL_CATEGORIES && item.categoryId !== category) return false;
       if (!matchesDiet(item, diet)) return false;
       if (!q) return true;
-      const catName = menuCategories.find((c) => c.id === item.categoryId)?.name ?? "";
+      const catName = apiCategories.find((c) => c.id === item.categoryId)?.name ?? "";
       return [item.name, item.description, catName, ...item.tags].some((f) => f.toLowerCase().includes(q));
     });
-  }, [query, category, diet, menuItems, menuCategories]);
+  }, [query, category, diet, apiItems, apiCategories]);
 
   const searching = query.trim().length > 0;
 
@@ -77,7 +74,7 @@ export function CustomerMenuPage() {
       <div className="sticky top-[65px] z-20 -mx-4 bg-background/95 px-4 pt-2 pb-1 backdrop-blur">
         <MenuSearch value={query} onChange={setQuery} />
         <div className="mt-2">
-          <MenuCategoryNav categories={menuCategories} counts={counts} value={category} onChange={setCategory} />
+          <MenuCategoryNav categories={apiCategories} counts={counts} value={category} onChange={setCategory} />
         </div>
         <div className="mt-1 pb-1">
           <DietFilter value={diet} onChange={setDiet} />
@@ -107,7 +104,7 @@ export function CustomerMenuPage() {
             message="We couldn't load the menu. Check your connection and try again."
             actionLabel="Try again"
             onRetry={() => {
-              setLoadCycle((c) => c + 1);
+              refetch();
             }}
           />
         )}

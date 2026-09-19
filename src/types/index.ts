@@ -52,7 +52,7 @@ export interface MenuItem {
   /** Internal plate cost — part of the model, not shown prominently. */
   foodCost?: number;
   /** Customer-facing highlight badge. */
-  badge?: "Bestseller" | "Popular" | "Chef's Pick" | "Signature" | "Fan Favourite";
+  badge?: string;
   /** Soft-delete flag: archived items stay in history but leave the menu. */
   archived?: boolean;
 }
