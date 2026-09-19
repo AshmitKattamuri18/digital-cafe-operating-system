@@ -23,18 +23,20 @@ export const ORDER_STAGES: OrderStage[] = [
 export type BackendOrderStatus =
   | "ORDER_PLACED"
   | "KITCHEN_RECEIVED"
-  | "ORDER_PREPARING"
-  | "ORDER_READY"
-  | "ORDER_COMPLETED"
+  | "PREPARING"
+  | "READY"
+  | "SERVED"
+  | "PAID"
   | "ORDER_CANCELLED"
   | "ORDER_REFUNDED";
 
 const BACKEND_TO_FRONTEND: Record<BackendOrderStatus, OrderStatus> = {
   ORDER_PLACED: "placed",
   KITCHEN_RECEIVED: "confirmed",
-  ORDER_PREPARING: "preparing",
-  ORDER_READY: "ready",
-  ORDER_COMPLETED: "served",
+  PREPARING: "preparing",
+  READY: "ready",
+  SERVED: "served",
+  PAID: "closed",
   ORDER_CANCELLED: "cancelled",
   ORDER_REFUNDED: "cancelled",
 };
