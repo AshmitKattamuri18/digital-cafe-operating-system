@@ -86,13 +86,23 @@ export interface Order {
   paymentStatus?: "unpaid" | "paid";
   sessionId: string;
   tableId: string;
+  tableDisplay?: string | null;
   items: OrderItem[];
   status: OrderStatus;
   placedAt: string;
   updatedAt: string;
   subtotal: number;
+  gst?: number;
   tax: number;
   total: number;
+  diningSessionId?: string;
+  diningSession?: { id: string; status: string; startedAt: string } | null;
+  queue?: string;
+  tableNumber?: number;
+  statusHistory?: Array<{ status: string; timestamp: string }>;
+  specialRequests?: string;
+  estPrepMins?: number | null;
+  delayState?: unknown;
 }
 
 export type WaiterRequestType = "water" | "bill" | "assistance" | "cutlery" | "other";

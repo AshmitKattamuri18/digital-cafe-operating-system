@@ -79,7 +79,7 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
     if (session?.sessionToken) {
       setLoading(true);
       setError(null);
-      get<SessionResponse>(`/customer/session/${session.sessionToken}`)
+      get<SessionResponse>(`/api/customer/session/${session.sessionToken}`)
         .then((res: SessionResponse) => {
           if (mountedRef.current) {
             if (res.success && res.session) {
@@ -130,7 +130,7 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
       setLoading(true);
       setError(null);
       try {
-        const res = await get<SessionResponse>(`/customer/session/${session.sessionToken}`);
+        const res = await get<SessionResponse>(`/api/customer/session/${session.sessionToken}`);
         if (res.success && res.session) {
           const updated = toSessionData(res.session, session!);
           setSession(updated);
@@ -167,7 +167,7 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
     setLoading(true);
     setError(null);
     try {
-      const res = await post<SessionResponse>('/customer/session', { tableNumber: tableNum });
+      const res = await post<SessionResponse>('/api/customer/session', { tableNumber: tableNum });
       if (res.success && res.session) {
         const data = res.session;
         const newSession: CustomerSessionData = {

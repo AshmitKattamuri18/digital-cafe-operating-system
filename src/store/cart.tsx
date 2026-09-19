@@ -1,11 +1,12 @@
 import * as React from "react";
-import type { CartItem, CheckoutPayment, FinalBill, MenuItem, Order, PaidReceipt } from "../types";
-import { MAX_QTY_PER_LINE, buildMockOrder, findMenuItem, validateCart } from "../lib/cart";
+import type { CartItem, CheckoutPayment, FinalBill, MenuItem, Order, OrderStatus, PaidReceipt } from "../types";
+import { MAX_QTY_PER_LINE, findMenuItem, validateCart } from "../lib/cart";
 import { ORDER_STAGES, stageIndex } from "../lib/orders";
 import { buildFinalBill, nextBillNumber, transitionPayment, txnIdFor } from "../lib/checkout";
 import { sessionBill } from "../lib/orders";
 import { buildDemoSessionOrders } from "../data/sessionOrders";
 import { useToast } from "../components/ui/Toast";
+import { post, isApiError } from "../lib/api";
 
 function canUseSessionStorage(): boolean {
   return typeof window !== "undefined" && typeof window.sessionStorage !== "undefined";
@@ -190,6 +191,7 @@ function loadInitial(): CartState {
 }
 
 interface PlaceOrderArgs {
+  sessionToken: string;
   tableNumber: string | null;
   tableDisplay: string | null;
 }
@@ -208,7 +210,7 @@ interface CartContextValue {
   removeLine: (lineId: string) => void;
   setInstructions: (lineId: string, instructions: string) => void;
   clearCart: () => void;
-  placeOrder: (args: PlaceOrderArgs) => PlaceOrderResult;
+  placeOrder: (args: PlaceOrderArgs) => Promise<PlaceOrderResult>;
   dismissOrder: () => void;
   ensureDemoSession: (sessionId: string, tableId: string) => void;
   /** Demo-only: step an order one stage forward. Labeled as simulated in UI. */
@@ -313,15 +315,104 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       clearCart: () => {
         dispatch({ type: "clear" });
       },
-      placeOrder: (args) => {
+      placeOrder: async (args) => {
         const validation = validateCart(state.lines);
         if (!validation.ok) {
           notify("error", "Can't place this order", validation.problems[0]);
           return { ok: false, problems: validation.problems };
         }
-        const order = buildMockOrder({ lines: state.lines, ...args });
-        dispatch({ type: "ordered", order });
-        return { ok: true, order };
+        try {
+          interface PlacedOrderPayload {
+            success: boolean;
+            message: string;
+            order: {
+              id: string;
+              orderNumber: string;
+              status: string;
+              tableId: string;
+              diningSessionId: string;
+              items: Array<{
+                id: string;
+                menuItemId: string;
+                name: string;
+                unitPrice: number;
+                quantity: number;
+                notes: string | null;
+              }>;
+              subtotal: number;
+              gst: number;
+              total: number;
+              createdAt: string;
+              updatedAt: string;
+              specialRequests?: string;
+              estPrepMins?: number;
+              delayState?: { delayMinutes: number; delayedUntil: string | null; status: string };
+            };
+          }
+          function normaliseStatus(raw: string): OrderStatus {
+            if (raw.startsWith("ORDER_PLACED")) return "placed";
+            if (raw.startsWith("ORDER_CONFIRMED")) return "confirmed";
+            if (raw.startsWith("ORDER_PREPARING") || raw.startsWith("ORDER_PREP")) return "preparing";
+            if (raw.startsWith("ORDER_READY")) return "ready";
+            if (raw.startsWith("ORDER_COMPLETED")) return "served";
+            if (raw.startsWith("ORDER_CANCELLED")) return "cancelled";
+            if (raw.startsWith("ORDER_REFUNDED")) return "cancelled";
+            if (raw.startsWith("ORDER_BILLED")) return "billed";
+            if (raw.startsWith("ORDER_CLOSED")) return "closed";
+            return "placed";
+          }
+          const payload: PlacedOrderPayload = await post<PlacedOrderPayload>("/api/customer/orders", {
+            sessionToken: args.sessionToken,
+            items: state.lines.map((l) => ({
+              menuItemId: l.menuItemId,
+              quantity: l.quantity,
+              notes: l.specialInstructions || undefined,
+            })),
+          });
+          if (!payload.success || !payload.order) {
+            notify("error", "Order failed", payload.message || "Unknown error");
+            return { ok: false, problems: [payload.message || "Order creation failed"] };
+          }
+          const order: Order = {
+            id: payload.order.id,
+            orderNumber: payload.order.orderNumber,
+            sessionId: args.sessionToken,
+            tableId: payload.order.tableId,
+            tableDisplay: args.tableDisplay,
+            items: payload.order.items.map((item) => ({
+              id: item.id,
+              menuItemId: item.menuItemId,
+              name: item.name,
+              unitPrice: item.unitPrice,
+              quantity: item.quantity,
+              notes: item.notes || "",
+              status: "placed" as OrderStatus,
+            })),
+            status: normaliseStatus(payload.order.status) as OrderStatus,
+            placedAt: payload.order.createdAt,
+            updatedAt: payload.order.updatedAt,
+            subtotal: payload.order.subtotal,
+            gst: payload.order.gst,
+            tax: payload.order.gst,
+            total: payload.order.total,
+            specialRequests: payload.order.specialRequests || "",
+            estPrepMins: payload.order.estPrepMins ?? null,
+            delayState: payload.order.delayState
+              ? { delayMinutes: payload.order.delayState.delayMinutes, delayedUntil: payload.order.delayState.delayedUntil, status: payload.order.delayState.status }
+              : undefined,
+            queue: "normal",
+            diningSessionId: payload.order.diningSessionId,
+          };
+          dispatch({ type: "ordered", order });
+          return { ok: true, order };
+        } catch (err) {
+          if (isApiError(err)) {
+            notify("error", "Order failed", err.message || "Network error");
+            return { ok: false, problems: [err.message || "Network error"] };
+          }
+          notify("error", "Order failed", "An unexpected error occurred");
+          return { ok: false, problems: ["An unexpected error occurred"] };
+        }
       },
       dismissOrder: () => {
         dispatch({ type: "dismissOrder" });
