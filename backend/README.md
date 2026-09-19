@@ -347,7 +347,72 @@ They receive all events already emitted to `owner` (see Payment, Kitchen modules
 No new socket events were added — existing `payment:initiated`, `payment:verified`,
 `table:status-changed`, `order:status-changed`, and `bill:finalized` cover owner visibility.
 
-## Menu Management module (Owner only)
+## Staff Table Management module (OWNER + KITCHEN)
+
+> Fills the gap between the public customer QR flow and the OWNER-only dashboard.
+> Kitchen staff can now view table state and trigger controlled status changes.
+
+### Authorization
+
+- `GET /api/tables` and `GET /api/tables/:id` — OWNER **or** KITCHEN JWT.
+- `PATCH /api/tables/:id/status` — OWNER **or** KITCHEN JWT.
+- `restaurantId` is always derived from the JWT; client-supplied values are never trusted.
+- Foreign-restaurant table IDs return 404.
+
+### Endpoints
+
+| Method | Endpoint | Purpose |
+| ------ | -------- | ------- |
+| GET | `/api/tables` | List all 20 tables with active-session context |
+| GET | `/api/tables/:id` | Single table by Prisma UUID `id` (not tableNumber) |
+| PATCH | `/api/tables/:id/status` | Manual status change with session invariants |
+
+### Table response shape (both list and single)
+
+```json
+{
+  "table": {
+    "id": "uuid",
+    "tableNumber": 3,
+    "status": "OCCUPIED",
+    "qrToken": "opaque-token",
+    "activeSession": {
+      "id": "uuid",
+      "startedAt": "2026-09-18T14:00:00Z",
+      "orderCount": 2,
+      "currentTotal": 648.00
+    }
+  }
+}
+```
+
+- `activeSession` is `null` for AVAILABLE tables.
+- `currentTotal` is summed from `Order.total` (authoritative DB snapshots, never recomputed from current menu prices).
+- `sessionToken` is **never** exposed to staff.
+- Tables are ordered by `tableNumber` ascending.
+
+### Manual status-transition rules
+
+| Requested | Allowed? | Condition |
+| --------- | -------- | --------- |
+| `OCCUPIED` | ❌ 409 | Staff cannot fabricate occupancy — use the customer QR/session flow. |
+| `AVAILABLE` | ❌ 409 | Cannot release a table while an active `DiningSession` exists. |
+| Other valid `TableStatus` values | ✅ | No session invariant conflict (informational only). |
+
+### Socket.IO events
+
+| Event | Rooms | Trigger |
+| ----- | ----- | ------- |
+| `table:status-changed` | `kitchen`, `owner`, `table:<id>` | Session start (OCCUPIED), payment release (AVAILABLE), staff PATCH |
+
+Payload: `{ tableId, tableNumber, status, diningSessionId }`.
+Socket failure is non-blocking (DB commit never rolls back).
+
+### Security invariants
+
+- No `sessionToken` in any staff response.
+- `restaurantId` always from JWT — cross-restaurant IDs → 404.
+- Status transitions validated against active `DiningSession` state.
 
 > Analytics, expense management, QR generation, and report exports are intentionally deferred.
 

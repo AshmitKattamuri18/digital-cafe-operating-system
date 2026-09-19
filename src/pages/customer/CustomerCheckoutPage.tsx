@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Receipt, UtensilsCrossed } from "lucide-react";
 import { formatINR } from "../../lib/utils";
-import { mockSessionId } from "../../lib/cart";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { formatOrderTime } from "../../lib/orders";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
@@ -14,22 +14,21 @@ import { PageHeader } from "../../components/ui/PageHeader";
 /* Final-bill review: frozen snapshot of all unpaid session orders.
    Proceeding moves to /customer/payment; nothing is charged here. */
 export function CustomerCheckoutPage() {
-  const { checkout, lastPaid, ensureDemoSession, ensureCheckout } = useCart();
-  const { tableNumber, tableDisplay } = useTableContext();
+  const { checkout, lastPaid, ensureCheckout } = useCart();
+  const { tableDisplay } = useTableContext();
   const { search } = useLocation();
   const navigate = useNavigate();
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
-  const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
+  const { session } = useCustomerSession();
+  const tableId = tableDisplay ? `t-${String(tableDisplay).padStart(2, "0")}` : "t-00";
 
   useEffect(() => {
-    if (sessionId) {
-      ensureDemoSession(sessionId, tableId);
-      ensureCheckout(sessionId, tableId, String(tableDisplay));
+    if (session?.sessionToken) {
+      ensureCheckout(session.sessionToken, tableId, String(tableDisplay));
     }
-  }, [sessionId, tableId, tableDisplay, ensureDemoSession, ensureCheckout]);
+  }, [session?.sessionToken, tableId, tableDisplay, ensureCheckout]);
 
-  if (!sessionId) {
+  if (!session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Final bill" subtitle="Review before payment." />
@@ -43,7 +42,7 @@ export function CustomerCheckoutPage() {
   }
 
   if (!checkout) {
-    if (lastPaid && lastPaid.bill.sessionId === sessionId) {
+    if (lastPaid && lastPaid.bill.sessionId === session?.sessionToken) {
       return (
         <div className="flex flex-col gap-4">
           <PageHeader title="Final bill" subtitle={`Table ${String(tableDisplay)}`} />

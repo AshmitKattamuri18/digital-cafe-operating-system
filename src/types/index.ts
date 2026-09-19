@@ -52,7 +52,7 @@ export interface MenuItem {
   /** Internal plate cost — part of the model, not shown prominently. */
   foodCost?: number;
   /** Customer-facing highlight badge. */
-  badge?: "Bestseller" | "Popular" | "Chef's Pick" | "Signature" | "Fan Favourite";
+  badge?: string;
   /** Soft-delete flag: archived items stay in history but leave the menu. */
   archived?: boolean;
 }
@@ -86,13 +86,23 @@ export interface Order {
   paymentStatus?: "unpaid" | "paid";
   sessionId: string;
   tableId: string;
+  tableDisplay?: string | null;
   items: OrderItem[];
   status: OrderStatus;
   placedAt: string;
   updatedAt: string;
   subtotal: number;
+  gst?: number;
   tax: number;
   total: number;
+  diningSessionId?: string;
+  diningSession?: { id: string; status: string; startedAt: string } | null;
+  queue?: string;
+  tableNumber?: number;
+  statusHistory?: Array<{ status: string; timestamp: string }>;
+  specialRequests?: string;
+  estPrepMins?: number | null;
+  delayState?: unknown;
 }
 
 export type WaiterRequestType = "water" | "bill" | "assistance" | "cutlery" | "other";

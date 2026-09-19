@@ -1,7 +1,9 @@
+cat > src/sockets/index.js <<'EOF'
 // Socket.IO foundation.
 // Attaches to the same HTTP server as Express.
 
 const { Server } = require('socket.io');
+
 const env = require('../config/env');
 const prisma = require('../config/db');
 const { ROOM } = require('./events');
@@ -77,7 +79,7 @@ function initSockets(httpServer) {
     });
 
     // Existing generic room join support.
-    socket.on('room:join', async (room, ack) => {
+    socket.on('room:join', async (room, sessionToken, ack) => {
       const respond = (ok, message) => {
         if (typeof ack === 'function') {
           ack({ ok, room, message });
@@ -94,8 +96,7 @@ function initSockets(httpServer) {
           (socket.user &&
             socket.user.role === 'KITCHEN' &&
             room === ROOM.kitchen()) ||
-          (socket.user &&
-            socket.user.role === 'OWNER');
+          (socket.user && socket.user.role === 'OWNER');
 
         if (!allowed) {
           return respond(false, 'Staff role required for this room');
@@ -109,11 +110,26 @@ function initSockets(httpServer) {
 
           const session = await prisma.diningSession.findUnique({
             where: { sessionToken: token },
-            select: { id: true },
+            select: {
+              id: true,
+              tableId: true,
+            },
           });
 
           if (!session) {
             return respond(false, 'Unknown dining session');
+          }
+
+          // Ownership verification: if client provides a sessionToken,
+          // it must match the room's token.
+          if (
+            typeof sessionToken === 'string' &&
+            sessionToken !== token
+          ) {
+            return respond(
+              false,
+              'Session token mismatch — cannot join this room'
+            );
           }
         } catch (err) {
           return respond(
@@ -124,7 +140,6 @@ function initSockets(httpServer) {
       }
 
       socket.join(room);
-
       return respond(true, `Joined ${room}`);
     });
 
@@ -150,3 +165,4 @@ function getIO() {
 }
 
 module.exports = { initSockets, getIO };
+EOF

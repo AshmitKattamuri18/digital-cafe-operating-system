@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Receipt, UtensilsCrossed } from "lucide-react";
 import type { Order } from "../../types";
 import { formatINR } from "../../lib/utils";
-import { mockSessionId } from "../../lib/cart";
 import { formatOrderTime, stageLabel } from "../../lib/orders";
-import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
+import { useCustomerOrders } from "../../hooks/useCustomerOrders";
 import { OrderDetailSheet } from "../../components/customer/OrderDetailSheet";
 import { Badge } from "../../components/ui/Badge";
 import { Card, CardContent } from "../../components/ui/Card";
@@ -17,23 +17,17 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 /* Phase 4 session orders: every order of the active mock dining session with
    live-feeling mock status, detail drawer and timeline. */
 export function CustomerOrdersPage() {
-  const { ordersForSession, ensureDemoSession } = useCart();
-  const { tableNumber, tableDisplay } = useTableContext();
+  const { tableDisplay } = useTableContext();
   const { search } = useLocation();
   const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
-  const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
+  const { session } = useCustomerSession();
+  const { orders, loading, error, refetch } = useCustomerOrders();
 
-  useEffect(() => {
-    if (sessionId) ensureDemoSession(sessionId, tableId);
-  }, [sessionId, tableId, ensureDemoSession]);
-
-  const orders = sessionId ? ordersForSession(sessionId) : [];
   const selected: Order | null = orders.find((o) => o.id === selectedId) ?? null;
 
-  if (!sessionId) {
+  if (!session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="My orders" subtitle="Your table's orders will appear here." />
@@ -41,6 +35,35 @@ export function CustomerOrdersPage() {
           icon={Receipt}
           title="No active session"
           message="Open this page from your table's QR code (a link with ?table=) to see your orders."
+        />
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="My orders" subtitle={`Table ${String(tableDisplay)}`} />
+        <div className="flex flex-col items-center justify-center py-12">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-200 border-t-amber-600" />
+          <p className="mt-2 type-body text-muted">Loading your orders…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title="My orders" subtitle={`Table ${String(tableDisplay)}`} />
+        <EmptyState
+          icon={Receipt}
+          title="Could not load orders"
+          message={error}
+          actionLabel="Retry"
+          onAction={() => {
+            void refetch();
+          }}
         />
       </div>
     );
@@ -129,6 +152,8 @@ export function CustomerOrdersPage() {
       <OrderDetailSheet
         order={selected}
         tableDisplay={tableDisplay}
+        loaded={!loading && !error && orders.length > 0}
+        search={search}
         onClose={() => {
           setSelectedId(null);
         }}

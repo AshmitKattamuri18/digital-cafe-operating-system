@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, Clock, ShoppingBag, TriangleAlert } from "lucide-react";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { restaurant } from "../../data/restaurant";
 import { formatINR } from "../../lib/utils";
 import { cartSubtotal, cartTax, cartTotal, estimatePrepForOrder } from "../../lib/cart";
@@ -22,14 +23,20 @@ export function CustomerCartPage() {
   const [problems, setProblems] = useState<string[]>([]);
   const [placing, setPlacing] = useState(false);
 
+  const { session } = useCustomerSession();
+
   useEffect(() => {
     if (lines.length > 0) setPlacing(false);
   }, [lines.length]);
 
-  const handlePlaceOrder = () => {
+  const handlePlaceOrder = async () => {
     if (placing) return;
+    if (!session?.sessionToken) {
+      setProblems(["No active session — please start a dining session first."]);
+      return;
+    }
     setPlacing(true);
-    const result = placeOrder({ tableNumber, tableDisplay });
+    const result = await placeOrder({ sessionToken: session.sessionToken, tableNumber, tableDisplay });
     if (result.ok) {
       setProblems([]);
     } else {

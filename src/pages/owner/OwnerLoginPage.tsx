@@ -1,40 +1,45 @@
-import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
-import { Crown, Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
-import { useOwner } from "../../store/owner";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
+import { useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Crown, Eye, EyeOff, Loader2, TriangleAlert } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
+import { useOwner } from '../../store/owner';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Input } from '../../components/ui/Input';
 
-/* Mock owner sign-in. Demo directory only — real auth replaces useOwner(). */
+/** Owner sign-in. Credentials are verified against the backend via POST /api/auth/login.
+ *  The owner mock staff state is kept by useOwner() separately for operational state. */
 export function OwnerLoginPage() {
-  const { staff, login } = useOwner();
+  const auth = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const { login } = auth;
+  const ownerLogin = useOwner().login;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (staff) return <Navigate to="/owner/dashboard" replace />;
+  if (auth.authenticated && auth.role === 'OWNER') return <Navigate to="/owner/dashboard" replace />;
 
   const handleSubmit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
     if (!email.trim() || !password) {
-      setError("Enter your owner email and password.");
+      setError('Enter your owner email and password.');
       return;
     }
     setError(null);
     setBusy(true);
-    window.setTimeout(() => {
-      const ok = login(email, password);
+    login(email, password, 'OWNER').then((ok) => {
       setBusy(false);
       if (ok) {
-        void navigate("/owner/dashboard", { replace: true });
+        // Sync the owner mock store so operational state stays available.
+        ownerLogin(email, password);
+        void navigate('/owner/dashboard', { replace: true });
       } else {
-        setError("Invalid credentials — this demo uses owner@cafe.demo / owner123.");
+        setError(auth.error ?? 'Invalid credentials.');
       }
-    }, 650);
+    });
   };
 
   return (

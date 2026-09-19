@@ -1,29 +1,43 @@
-import { FlaskConical } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Receipt } from "lucide-react";
 import type { Order } from "../../types";
 import { formatINR } from "../../lib/utils";
 import { estimatePrepForOrder } from "../../lib/cart";
-import { ORDER_STAGES, formatOrderTime, minsInStage, stageIndex, stageLabel } from "../../lib/orders";
-import { useCart } from "../../store/cart";
-import { Badge } from "../ui/Badge";
-import { Button } from "../ui/Button";
+import { formatOrderTime, minsInStage, stageLabel } from "../../lib/orders";
 import { Drawer } from "../ui/Drawer";
+import { Badge } from "../ui/Badge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { OrderStatusTimeline } from "./OrderStatusTimeline";
 
 interface OrderDetailSheetProps {
   order: Order | null;
   tableDisplay: string | null;
+  loaded: boolean;
+  search: string;
   onClose: () => void;
 }
 
 /* Full order detail in a bottom sheet: timeline, items, totals, prep
-   estimate and clearly-labeled demo progression control. */
-export function OrderDetailSheet({ order, tableDisplay, onClose }: OrderDetailSheetProps) {
-  const { advanceOrderStatus } = useCart();
+   estimate. Real backend data — no demo/mock progression controls. */
+export function OrderDetailSheet({
+  order,
+  tableDisplay,
+  loaded,
+  search,
+  onClose,
+}: OrderDetailSheetProps) {
   if (!order) return null;
+  if (!loaded) {
+    return (
+      <Drawer open onClose={onClose} title="Order" side="bottom">
+        <div className="flex flex-col items-center gap-3 py-8">
+          <p className="type-body text-muted">Loading order details…</p>
+        </div>
+      </Drawer>
+    );
+  }
 
   const prep = estimatePrepForOrder(order);
-  const isLastStage = stageIndex(order.status) >= ORDER_STAGES.length - 1;
   const elapsed = minsInStage(order);
 
   return (
@@ -78,27 +92,16 @@ export function OrderDetailSheet({ order, tableDisplay, onClose }: OrderDetailSh
           <p className="type-caption mt-2">
             Estimated preparation: {prep.loMins}–{prep.hiMins} min · Status: {stageLabel(order.status)}
           </p>
-        </div>
 
-        <div className="rounded-2xl bg-cream-100 p-4">
-          <p className="type-label flex items-center gap-1.5">
-            <FlaskConical className="size-4" aria-hidden />
-            Demo controls — simulated kitchen
-          </p>
-          <p className="type-caption mt-1">
-            No real kitchen is connected in Phase 4. Stepping the status only changes local mock state.
-          </p>
-          <Button
-            variant="outline"
-            size="md"
-            disabled={isLastStage}
-            onClick={() => {
-              advanceOrderStatus(order.id);
-            }}
-            className="mt-2 w-full"
-          >
-            {isLastStage ? "Order served — journey complete" : "Simulate next kitchen step"}
-          </Button>
+          {order.paymentStatus !== "paid" && (
+            <Link
+              to={`/customer/bill${search}`}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 shadow-xs hover:border-amber-400/60 transition-colors"
+            >
+              <Receipt className="size-4" aria-hidden />
+              View / pay running bill
+            </Link>
+          )}
         </div>
       </div>
     </Drawer>
