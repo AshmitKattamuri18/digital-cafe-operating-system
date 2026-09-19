@@ -1,9 +1,10 @@
-import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
-import { Bell, CookingPot, HandPlatter, LayoutDashboard, LogOut, ScrollText, Table2 } from "lucide-react";
-import { cn, formatDay, formatTime } from "../lib/utils";
-import { KitchenProvider, useKitchen } from "../store/kitchen";
-import { queueOf } from "../services/mockKitchenService";
-import { useNow } from "../hooks/useNow";
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { Bell, CookingPot, HandPlatter, LayoutDashboard, LogOut, ScrollText, Table2 } from 'lucide-react';
+import { cn, formatDay, formatTime } from '../lib/utils';
+import { KitchenProvider, useKitchen } from '../store/kitchen';
+import { useAuth } from '../hooks/useAuth';
+import { queueOf } from '../services/mockKitchenService';
+import { useNow } from '../hooks/useNow';
 
 const nav = [
   { to: "/kitchen/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -13,11 +14,23 @@ const nav = [
 ];
 
 function GuardedShell() {
-  const { staff, tickets, requests, logout } = useKitchen();
+  const auth = useAuth();
+  const kitchen = useKitchen();
   const { pathname } = useLocation();
   const now = useNow(1000);
 
-  if (!staff) return <Navigate to="/kitchen/login" replace state={{ from: pathname }} />;
+  // Real auth guard: require a KITCHEN-role JWT. Fall back to mock staff
+  // only during the transition period where both auth systems coexist.
+  if (!auth.authenticated || auth.role !== 'KITCHEN') {
+    if (kitchen.staff) {
+      // Staff exists in mock store but auth is missing — trigger re-auth via
+      // the login page, which will call the backend.
+      return <Navigate to="/kitchen/login" replace state={{ from: pathname }} />;
+    }
+    return <Navigate to="/kitchen/login" replace state={{ from: pathname }} />;
+  }
+
+  const { tickets, requests, logout } = kitchen;
 
   const activeOrders = tickets.filter((t) => queueOf(t.order.status) !== "served").length;
   const pendingRequests = requests.filter((r) => r.status === "open").length;
@@ -76,13 +89,13 @@ function GuardedShell() {
               className="flex size-8 shrink-0 items-center justify-center rounded-full bg-caramel-500/25 text-[0.75rem] font-bold text-amber-50"
               aria-hidden
             >
-              {staff.name
+              {kitchen.staff!.name
                 .split(" ")
-                .map((w) => w[0])
+                .map((w: string) => w[0])
                 .join("")
                 .slice(0, 2)}
             </span>
-            <p className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold text-amber-50">{staff.name}</p>
+            <p className="min-w-0 flex-1 truncate text-[0.8125rem] font-semibold text-amber-50">{kitchen.staff!.name}</p>
           </div>
         </div>
       </aside>
@@ -94,7 +107,7 @@ function GuardedShell() {
               <p className="type-label text-muted">
                 Kitchen operations · {today} · <span className="tabular-nums">{clock}</span>
               </p>
-              <p className="type-card-title truncate">Pass &amp; line · {staff.name}</p>
+              <p className="type-card-title truncate">Pass &amp; line · {kitchen.staff!.name}</p>
             </div>
             <span className="hidden items-center gap-1.5 rounded-full bg-success-bg px-3 py-1.5 text-[0.75rem] font-bold text-success sm:inline-flex">
               <span className="size-1.5 animate-pulse rounded-full bg-current" aria-hidden />
@@ -122,7 +135,7 @@ function GuardedShell() {
               onClick={() => {
                 logout();
               }}
-              aria-label={`Sign out ${staff.name}`}
+              aria-label={`Sign out ${kitchen.staff!.name}`}
               className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border text-muted transition-colors hover:bg-error-bg hover:text-error"
             >
               <LogOut className="size-4" aria-hidden />

@@ -1,41 +1,45 @@
-import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
-import { CookingPot, Eye, EyeOff, Loader2, TriangleAlert } from "lucide-react";
-import { useKitchen } from "../../store/kitchen";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
+import { useState } from 'react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { CookingPot, Eye, EyeOff, Loader2, TriangleAlert } from 'lucide-react';
+import { useAuth } from '../../hooks/useAuth';
+import { useKitchen } from '../../store/kitchen';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Input } from '../../components/ui/Input';
 
-/* Mock kitchen sign-in. Credentials are checked against a local demo
-   directory only — real auth replaces useKitchen().login later. */
+/** Kitchen sign-in. Credentials are verified against the backend via POST /api/auth/login.
+ *  The kitchen mock staff data is kept by useKitchen() separately for operational state. */
 export function KitchenLoginPage() {
-  const { staff, login } = useKitchen();
+  const auth = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const { login } = auth;
+  const kitchenLogin = useKitchen().login;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (staff) return <Navigate to="/kitchen/dashboard" replace />;
+  if (auth.authenticated && auth.role === 'KITCHEN') return <Navigate to="/kitchen/dashboard" replace />;
 
   const handleSubmit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
     if (!email.trim() || !password) {
-      setError("Enter your kitchen email and password.");
+      setError('Enter your kitchen email and password.');
       return;
     }
     setError(null);
     setBusy(true);
-    window.setTimeout(() => {
-      const ok = login(email, password);
+    login(email, password, 'KITCHEN').then((ok) => {
       setBusy(false);
       if (ok) {
-        void navigate("/kitchen/dashboard", { replace: true });
+        // Sync the kitchen mock store so operational data (tickets, requests) stays available.
+        kitchenLogin(email, password);
+        void navigate('/kitchen/dashboard', { replace: true });
       } else {
-        setError("Invalid credentials — this demo uses kitchen@cafe.demo / kitchen123.");
+        setError(auth.error ?? 'Invalid credentials.');
       }
-    }, 650);
+    });
   };
 
   return (

@@ -1,4 +1,4 @@
-import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   BookOpenText,
   ChartColumn,
@@ -11,9 +11,10 @@ import {
   Search,
   Table2,
   Wallet,
-} from "lucide-react";
-import { cn, formatDay } from "../lib/utils";
-import { OwnerProvider, useOwner } from "../store/owner";
+} from 'lucide-react';
+import { cn, formatDay } from '../lib/utils';
+import { OwnerProvider, useOwner } from '../store/owner';
+import { useAuth } from '../hooks/useAuth';
 
 const nav = [
   { to: "/owner/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -26,17 +27,24 @@ const nav = [
 ];
 
 export function OwnerLayout() {
+  const auth = useAuth();
+  const owner = useOwner();
+  const { pathname } = useLocation();
+
+  // Real auth guard: require an OWNER-role JWT.
+  if (!auth.authenticated || auth.role !== 'OWNER') {
+    return <Navigate to="/owner/login" replace state={{ from: pathname }} />;
+  }
+
   return (
     <OwnerProvider>
-      <GuardedShell />
+      <GuardedShell owner={owner} />
     </OwnerProvider>
   );
 }
 
-function GuardedShell() {
-  const { staff, logout } = useOwner();
-  const { pathname } = useLocation();
-  if (!staff) return <Navigate to="/owner/login" replace state={{ from: pathname }} />;
+function GuardedShell({ owner }: { owner: ReturnType<typeof useOwner> }) {
+  const { logout } = owner;
   const today = formatDay(new Date());
   return (
     <div className="flex min-h-svh bg-background">
@@ -78,14 +86,14 @@ function GuardedShell() {
               className="flex size-9 shrink-0 items-center justify-center rounded-full bg-caramel-500/20 text-[0.8125rem] font-bold text-espresso-700"
               aria-hidden
             >
-              {staff.name
+              {owner.staff!.name
                 .split(" ")
-                .map((w) => w[0])
+                .map((w: string) => w[0])
                 .join("")
                 .slice(0, 2)}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[0.875rem] font-semibold">{staff.name}</p>
+              <p className="truncate text-[0.875rem] font-semibold">{owner.staff!.name}</p>
               <p className="type-caption truncate">Owner · signed in</p>
             </div>
             <button
@@ -93,7 +101,7 @@ function GuardedShell() {
               onClick={() => {
                 logout();
               }}
-              aria-label={`Sign out ${staff.name}`}
+              aria-label="Sign out"
               className="flex size-9 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-error-bg hover:text-error"
             >
               <LogOut className="size-4" aria-hidden />
