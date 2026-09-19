@@ -1,8 +1,7 @@
-import { useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Receipt, ShoppingBag } from "lucide-react";
 import { formatINR } from "../../lib/utils";
-import { mockSessionId } from "../../lib/cart";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { sessionBill } from "../../lib/orders";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
@@ -15,19 +14,14 @@ import { PageHeader } from "../../components/ui/PageHeader";
 /* Running bill: all UNPAID orders of the active mock dining session.
    Generate Bill now opens the Phase 5 checkout flow. */
 export function CustomerBillPage() {
-  const { orders, lastPaid, ensureDemoSession } = useCart();
-  const { tableNumber, tableDisplay } = useTableContext();
+  const { orders, lastPaid } = useCart();
+  const { tableDisplay } = useTableContext();
   const { search } = useLocation();
   const navigate = useNavigate();
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
-  const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
+  const { session } = useCustomerSession();
 
-  useEffect(() => {
-    if (sessionId) ensureDemoSession(sessionId, tableId);
-  }, [sessionId, tableId, ensureDemoSession]);
-
-  if (!sessionId) {
+  if (!session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Running bill" subtitle="Your table's bill will appear here." />
@@ -40,7 +34,7 @@ export function CustomerBillPage() {
     );
   }
 
-  const bill = sessionBill(orders, sessionId);
+  const bill = sessionBill(orders, session?.sessionToken ?? "");
 
   if (bill.orders.length === 0) {
     return (
@@ -126,7 +120,7 @@ export function CustomerBillPage() {
             >
               Generate bill
             </Button>
-            {lastPaid && lastPaid.bill.sessionId === sessionId && (
+            {lastPaid && lastPaid.bill.sessionId === session?.sessionToken && (
               <Link
                 to={`/customer/receipt${search}`}
                 className="type-body py-1 text-center font-semibold text-success hover:underline"

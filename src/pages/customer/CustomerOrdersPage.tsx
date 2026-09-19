@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Receipt, UtensilsCrossed } from "lucide-react";
 import type { Order } from "../../types";
 import { formatINR } from "../../lib/utils";
-import { mockSessionId } from "../../lib/cart";
 import { formatOrderTime, stageLabel } from "../../lib/orders";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { OrderDetailSheet } from "../../components/customer/OrderDetailSheet";
 import { Badge } from "../../components/ui/Badge";
 import { Card, CardContent } from "../../components/ui/Card";
@@ -17,23 +17,18 @@ import { StatusBadge } from "../../components/ui/StatusBadge";
 /* Phase 4 session orders: every order of the active mock dining session with
    live-feeling mock status, detail drawer and timeline. */
 export function CustomerOrdersPage() {
-  const { ordersForSession, ensureDemoSession } = useCart();
-  const { tableNumber, tableDisplay } = useTableContext();
+  const { ordersForSession } = useCart();
+  const { tableDisplay } = useTableContext();
   const { search } = useLocation();
   const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
-  const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
+  const { session } = useCustomerSession();
 
-  useEffect(() => {
-    if (sessionId) ensureDemoSession(sessionId, tableId);
-  }, [sessionId, tableId, ensureDemoSession]);
-
-  const orders = sessionId ? ordersForSession(sessionId) : [];
+  const orders = session?.sessionToken ? ordersForSession(session.sessionToken) : [];
   const selected: Order | null = orders.find((o) => o.id === selectedId) ?? null;
 
-  if (!sessionId) {
+  if (!session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="My orders" subtitle="Your table's orders will appear here." />

@@ -5,10 +5,7 @@ import { ROOM_LEAVE, AUTH_ERROR } from './socketEvents';
 
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL ?? import.meta.env.VITE_API_URL ?? '';
 
-// room:join uses Socket.IO's built-in acknowledgment pattern (not events).
-// The backend handler signature is: socket.on('room:join', async (room, sessionToken, ack) => { ... }).
-// The client emits: socket.emit('room:join', room, sessionToken, (response) => { ... }).
-// Response shape: { ok: boolean, room: string, message: string }.
+// room:join uses Socket.IO's built-in acknowledgment pattern.
 const ROOM_JOIN_EVENT = 'room:join';
 
 interface UseSocketReturn {
@@ -18,8 +15,6 @@ interface UseSocketReturn {
   error: string | null;
   connect: () => void;
   disconnect: () => void;
-  /** Join a room. For session rooms, provide the sessionToken for ownership verification.
-   *  Returns { ok: boolean, room: string, message: string } via the Socket.IO ack callback. */
   joinRoom: (room: string, sessionToken?: string) => Promise<{ ok: boolean; room: string; message: string }>;
   leaveRoom: (room: string) => void;
   on: (event: string, handler: (...args: unknown[]) => void) => void;
@@ -29,7 +24,7 @@ interface UseSocketReturn {
 
 const SocketContext = React.createContext<UseSocketReturn | null>(null);
 
-export function SocketProvider({ children }: { children: React.ReactNode }) {
+export function SocketProvider({ children, guest = false }: { children: React.ReactNode; guest?: boolean }) {
   const auth = useAuth();
   const socketRef = React.useRef<Socket | null>(null);
   const [connected, setConnected] = React.useState(false);
@@ -37,7 +32,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
 
   const connect = React.useCallback(() => {
-    if (!auth.authenticated || !auth.getAuthToken()) {
+    if (!guest && (!auth.authenticated || !auth.getAuthToken())) {
       setError('Cannot connect: not authenticated.');
       return;
     }
@@ -47,7 +42,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     setError(null);
 
     const socket = io(SOCKET_URL, {
-      auth: { token: auth.getAuthToken()! },
+      // Guest mode: no JWT. Staff mode: pass JWT for auth middleware.
+      auth: guest ? undefined : { token: auth.getAuthToken()! },
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: 5,
@@ -75,7 +71,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     });
 
     socketRef.current = socket;
-  }, [auth.authenticated, auth.getAuthToken]);
+  }, [auth.authenticated, auth.getAuthToken, guest]);
 
   const disconnect = React.useCallback(() => {
     socketRef.current?.disconnect();
@@ -98,11 +94,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           (response: { ok: boolean; room: string; message: string } | undefined) => {
             if (response?.ok) {
               resolve(response);
-          } else {
-            setError(response?.message ?? `Failed to join room: ${room}`);
-            resolve({ ok: false, room, message: response?.message ?? 'Unknown error.' });
-          }
-        });
+            } else {
+              setError(response?.message ?? `Failed to join room: ${room}`);
+              resolve({ ok: false, room, message: response?.message ?? 'Unknown error.' });
+            }
+          },
+        );
       });
     },
     [],
@@ -122,31 +119,32 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
   const clearError = React.useCallback(() => setError(null), []);
 
-  // Cleanup on unmount.
   React.useEffect(() => {
     return () => {
       socketRef.current?.disconnect();
     };
   }, []);
 
-  // Reconnect when auth token changes (e.g. after login/logout).
+  // Reconnect when auth token changes (staff mode).
   React.useEffect(() => {
-    if (auth.authenticated && auth.getAuthToken()) {
-      if (socketRef.current) {
-        const oldToken = (socketRef.current.io as { engine?: { auth?: { token?: string } } } | undefined)?.engine?.auth?.token;
-        if (oldToken !== auth.getAuthToken()) {
-          socketRef.current.disconnect();
-          socketRef.current = null;
-          setConnected(false);
+    if (!guest) {
+      if (auth.authenticated && auth.getAuthToken()) {
+        if (socketRef.current) {
+          const oldToken = (socketRef.current.io as { engine?: { auth?: { token?: string } } } | undefined)?.engine?.auth?.token;
+          if (oldToken !== auth.getAuthToken()) {
+            socketRef.current.disconnect();
+            socketRef.current = null;
+            setConnected(false);
+          }
         }
+        if (!socketRef.current?.connected) {
+          connect();
+        }
+      } else {
+        disconnect();
       }
-      if (!socketRef.current?.connected) {
-        connect();
-      }
-    } else {
-      disconnect();
     }
-  }, [auth.authenticated, auth.getAuthToken(), connect, disconnect]);
+  }, [auth.authenticated, auth.getAuthToken(), connect, disconnect, guest]);
 
   const value: UseSocketReturn = {
     socket: socketRef.current,

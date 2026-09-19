@@ -1,8 +1,7 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CheckCircle2, Printer, Receipt } from "lucide-react";
-import { mockSessionId } from "../../lib/cart";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { useCart } from "../../store/cart";
-import { useTableContext } from "../../hooks/useTableContext";
 import { ReceiptView } from "../../components/customer/ReceiptView";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/States";
@@ -12,12 +11,11 @@ import { PageHeader } from "../../components/ui/PageHeader";
    #paid-receipt so only the receipt hits paper. */
 export function CustomerReceiptPage() {
   const { lastPaid } = useCart();
-  const { tableDisplay } = useTableContext();
   const { search } = useLocation();
   const navigate = useNavigate();
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
-  const receipt = lastPaid && (!sessionId || lastPaid.bill.sessionId === sessionId) ? lastPaid : null;
+  const { session } = useCustomerSession();
+  const receipt = lastPaid && (!session?.sessionToken || lastPaid.bill.sessionId === session.sessionToken) ? lastPaid : null;
 
   if (!receipt) {
     return (

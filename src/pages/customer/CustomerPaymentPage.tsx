@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { BadgeCheck, FlaskConical, Loader2, QrCode, Receipt, XCircle } from "lucide-react";
 import { formatINR } from "../../lib/utils";
-import { mockSessionId } from "../../lib/cart";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
 import { MockUpiQr } from "../../components/customer/MockUpiQr";
@@ -31,21 +31,21 @@ export function CustomerPaymentPage() {
   const { search } = useLocation();
   const navigate = useNavigate();
 
-  const sessionId = tableDisplay ? mockSessionId(tableDisplay) : null;
+  const { session } = useCustomerSession();
   const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
 
   useEffect(() => {
-    if (sessionId) {
-      ensureDemoSession(sessionId, tableId);
-      ensureCheckout(sessionId, tableId, String(tableDisplay));
+    if (session?.sessionToken) {
+      ensureDemoSession(session.sessionToken, tableId);
+      ensureCheckout(session.sessionToken, tableId, String(tableDisplay));
     }
-  }, [sessionId, tableId, tableDisplay, ensureDemoSession, ensureCheckout]);
+  }, [session?.sessionToken, tableId, tableDisplay, ensureDemoSession, ensureCheckout]);
 
   useEffect(() => {
     if (checkout && !payment) beginPayment();
   }, [checkout, payment, beginPayment]);
 
-  if (!sessionId) {
+  if (!session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Payment" subtitle="UPI checkout." />
@@ -58,7 +58,7 @@ export function CustomerPaymentPage() {
     );
   }
 
-  if (!checkout && lastPaid && lastPaid.bill.sessionId === sessionId) {
+  if (!checkout && lastPaid && lastPaid.bill.sessionId === session?.sessionToken) {
     return (
       <div className="flex flex-col gap-4">
         <PageHeader title="Payment" subtitle={`Table ${String(tableDisplay)}`} />
