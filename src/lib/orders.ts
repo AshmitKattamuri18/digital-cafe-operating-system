@@ -20,7 +20,32 @@ export const ORDER_STAGES: OrderStage[] = [
   { status: "served", label: "Served" },
 ];
 
-/** Minutes after placement each stage is mock-stamped at. */
+export type BackendOrderStatus =
+  | "ORDER_PLACED"
+  | "KITCHEN_RECEIVED"
+  | "ORDER_PREPARING"
+  | "ORDER_READY"
+  | "ORDER_COMPLETED"
+  | "ORDER_CANCELLED"
+  | "ORDER_REFUNDED";
+
+const BACKEND_TO_FRONTEND: Record<BackendOrderStatus, OrderStatus> = {
+  ORDER_PLACED: "placed",
+  KITCHEN_RECEIVED: "confirmed",
+  ORDER_PREPARING: "preparing",
+  ORDER_READY: "ready",
+  ORDER_COMPLETED: "served",
+  ORDER_CANCELLED: "cancelled",
+  ORDER_REFUNDED: "cancelled",
+};
+
+/** Convert a raw backend order status string to the customer-facing OrderStatus. */
+export function normaliseOrderStatus(raw: string | null | undefined): OrderStatus {
+  if (!raw) return "placed";
+  return (BACKEND_TO_FRONTEND[raw as BackendOrderStatus] ?? "placed");
+}
+
+/** Whole minutes after placement each stage is mock-stamped at. */
 const STAGE_OFFSET_MINS = [0, 2, 5, 14, 20];
 
 export function stageIndex(status: OrderStatus): number {
