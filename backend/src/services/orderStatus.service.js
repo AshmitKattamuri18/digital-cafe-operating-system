@@ -1,6 +1,10 @@
 const Order = require('../models/Order');
 const OrderStatusHistory = require('../models/OrderStatusHistory');
+const DiningSession = require('../models/DiningSession');
 const { OrderStatus } = require('../utils/enums');
+const {
+  emitOrderStatusUpdate,
+} = require('../sockets/emitters');
 
 class AppError extends Error {
   constructor(message, statusCode, code, details = null) {
@@ -38,7 +42,11 @@ function canTransition(from, to) {
   return (TRANSITIONS[from] || []).includes(to);
 }
 
-async function advanceStatus(orderId, newStatus, changedBy = null) {
+async function advanceStatus(
+  orderId,
+  newStatus,
+  changedBy = null
+) {
   const order = await Order.findById(orderId);
 
   if (!order) {
@@ -72,6 +80,23 @@ async function advanceStatus(orderId, newStatus, changedBy = null) {
     changedBy
   );
 
+  // Phase 8:
+  // Find the session so we know both the table room and
+  // restaurant kitchen room that should receive the event.
+  const session = await DiningSession.findById(
+    order.session_id
+  );
+
+  if (session) {
+    emitOrderStatusUpdate({
+      tableId: session.table_id,
+      restaurantId: session.restaurant_id,
+      orderId: updated.id,
+      orderNumber: updated.order_number,
+      status: updated.status,
+    });
+  }
+
   return updated;
 }
 
@@ -93,7 +118,6 @@ async function getStatusWithHistory(orderId) {
     orderId: order.id,
     orderNumber: order.order_number,
     status: order.status,
-
     history: history.map((item) => ({
       status: item.status,
       changedAt: item.changed_at,
