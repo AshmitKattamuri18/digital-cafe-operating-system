@@ -74,7 +74,9 @@ export function buildTableRollups(args: {
         )
       : { orders: [], subtotal: 0, tax: 0, total: 0 };
 
-    const tableRequests = args.requests.filter((r) => r.tableId.replace(/\D/g, "").padStart(2, "0") === display);
+    const tableRequests = args.requests.filter(
+      (r) => r.tableId.replace(/\D/g, "").padStart(2, "0") === display,
+    );
     const billReq = tableRequests.find((r) => r.type === "bill" && r.status !== "resolved");
     const openCount = tableRequests.filter((r) => r.status === "open").length;
 
@@ -125,6 +127,137 @@ export function buildTableRollups(args: {
       subtotal: bill.subtotal,
       tax: bill.tax,
       total: bill.total,
+      occupiedSince,
+      latestOrderNumber: latest ? (latest.order.orderNumber ?? latest.order.id) : null,
+      payment,
+      billRequested: billReq ? { acknowledged: billReq.status === "acknowledged", requestId: billReq.id } : null,
+      attention,
+      openRequestCount: openCount,
+    };
+  });
+}
+
+// ── Backend-driven table rollup ──────────────────────────────────────────────
+// Uses real BackendTable[] from the kitchen tables API instead of mock Table[].
+// Matches requests by table UUID (backend) and derives display from tableNumber.
+
+export interface BackendTableFromApi {
+  id: string;
+  tableNumber: number;
+  status: string;
+  activeSession: {
+    id: string;
+    startedAt: string;
+    orderCount: number;
+    currentTotal: number;
+  } | null;
+}
+
+export function buildBackendTableRollups(args: {
+  backendTables: BackendTableFromApi[];
+  tickets: KitchenTicket[];
+  requests: StaffRequest[];
+  now: number;
+}): TableRollup[] {
+  return args.backendTables.map((table) => {
+    const display = String(table.tableNumber).padStart(2, "0");
+    const tableRequests = args.requests.filter((r) => r.tableId === table.id);
+    const billReq = tableRequests.find((r) => r.type === "bill" && r.status !== "resolved");
+    const openCount = tableRequests.filter((r) => r.status === "open").length;
+
+    // Tickets for this table: match by diningSessionId from the active session.
+    // Also match by tableDisplay from tickets (fallback for mock-compatibility).
+    const sessionId = table.activeSession?.id ?? null;
+    const mine = sessionId
+      ? args.tickets.filter((t) => t.order.diningSessionId === sessionId)
+      : args.tickets.filter((t) => t.tableDisplay === display);
+
+    const active = mine.filter((t) => queueOf(t.order.status) !== "served");
+    const served = mine.filter((t) => queueOf(t.order.status) === "served");
+    const occupiedSince = active.length > 0 ? active.map((t) => t.order.placedAt).sort()[0] : null;
+
+    // Payment state from backend table status.
+    let payment: TablePaymentState;
+    if (table.status === "PAYMENT_PENDING") {
+      payment = "pending";
+    } else if (table.status === "PAID") {
+      payment = "paid";
+    } else if (active.length > 0) {
+      payment = "unpaid";
+    } else {
+      payment = null;
+    }
+
+    // Operational status from backend table status, refined by ticket state.
+    let opStatus: FloorTableStatus;
+    if (table.status === "ORDERING") {
+      opStatus = "ordering";
+    } else if (table.status === "PREPARING") {
+      if (active.some((t) => queueOf(t.order.status) === "ready")) opStatus = "ready";
+      else opStatus = "preparing";
+    } else if (table.status === "READY") {
+      opStatus = "ready";
+    } else if (table.status === "PAYMENT_PENDING") {
+      if (billReq) opStatus = "bill_requested";
+      else opStatus = "payment_pending";
+    } else if (table.status === "PAID") {
+      opStatus = "completed";
+    } else if (table.status === "OCCUPIED") {
+      if (active.length > 0) opStatus = "ordering";
+      else opStatus = "occupied";
+    } else if (table.status === "AVAILABLE") {
+      opStatus = "available";
+    } else {
+      opStatus = "available";
+    }
+
+    // Override: bill requested takes priority over payment_pending.
+    if (billReq && opStatus === "payment_pending") opStatus = "bill_requested";
+
+    // Attention signals.
+    const attention: string[] = [];
+    if (billReq) attention.push(billReq.status === "open" ? "Bill requested" : "Bill request acknowledged");
+    if (payment === "pending" && !billReq) attention.push("Payment pending");
+    if (active.some((t) => queueOf(t.order.status) === "ready")) attention.push("Ready order waiting");
+    if (active.some((t) => isTicketDelayed(t, args.now))) attention.push("Delayed ticket");
+    if (openCount > 0 && !billReq) attention.push(`${String(openCount)} open request${openCount === 1 ? "" : "s"}`);
+    if (occupiedSince && args.now - new Date(occupiedSince).getTime() > LONG_SESSION_MINS * 60_000) {
+      attention.push("Long session");
+    }
+
+    // Bill from sessionBill if we have a sessionId, otherwise from active ticket totals.
+    let billTotal = 0;
+    let billSubtotal = 0;
+    let billTax = 0;
+    if (sessionId) {
+      const bill = sessionBill(mine.map((t) => t.order), sessionId);
+      billSubtotal = bill.subtotal;
+      billTax = bill.tax;
+      billTotal = bill.total;
+    } else if (active.length > 0) {
+      for (const t of active) {
+        billSubtotal += t.order.subtotal;
+        billTax += t.order.gst ?? 0;
+        billTotal += t.order.total;
+      }
+    }
+
+    const byRecency = [...mine].sort((a, b) => b.order.placedAt.localeCompare(a.order.placedAt));
+    const latest = byRecency.length > 0 ? byRecency[0] : null;
+
+    return {
+      tableId: table.id,
+      display,
+      seats: 4, // Backend doesn't return seats; default.
+      area: "indoor", // Default area — backend doesn't return this.
+      sessionId,
+      opStatus,
+      activeTickets: active.sort((a, b) => a.order.placedAt.localeCompare(b.order.placedAt)),
+      activeCount: active.length,
+      servedCount: served.length,
+      subtotal: billSubtotal,
+      tax: billTax,
+      total: billTotal,
       occupiedSince,
       latestOrderNumber: latest ? (latest.order.orderNumber ?? latest.order.id) : null,
       payment,
