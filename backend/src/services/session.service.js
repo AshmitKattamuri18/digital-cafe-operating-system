@@ -1,6 +1,7 @@
 const Table = require('../models/Table');
 const DiningSession = require('../models/DiningSession');
-const { OrderStatus } = require('../utils/enums');
+const { OrderStatus, TableStatus, PaymentStatus } = require('../utils/enums');
+const { getClient } = require('../config/database');
 
 class AppError extends Error {
   constructor(message, statusCode, code) {
@@ -35,22 +36,32 @@ function serializeOrderSummary(o) {
   };
 }
 
-const EMPTY_BILL = { orderCount: 0, subtotal: 0, gstAmount: 0, total: 0 };
+const EMPTY_BILL = {
+  orderCount: 0,
+  subtotal: 0,
+  gstAmount: 0,
+  total: 0,
+};
 
-// "Unpaid" for now means "every non-cancelled order in the active session" —
-// there's no partial-payment/split-bill concept yet (that's Phase 9/10 territory).
-// Once Bill/Payment records exist, this should exclude orders already
-// attached to a paid bill rather than assuming the whole session is unpaid.
 async function buildSessionResponse(session) {
   const orders = await DiningSession.listOrders(session.id);
-  const billable = orders.filter((o) => o.status !== OrderStatus.CANCELLED);
+
+  const billable = orders.filter(
+    (o) => o.status !== OrderStatus.CANCELLED
+  );
 
   const runningBill = billable.length
     ? {
         orderCount: billable.length,
-        subtotal: round2(billable.reduce((s, o) => s + Number(o.subtotal), 0)),
-        gstAmount: round2(billable.reduce((s, o) => s + Number(o.gst_amount), 0)),
-        total: round2(billable.reduce((s, o) => s + Number(o.total), 0)),
+        subtotal: round2(
+          billable.reduce((s, o) => s + Number(o.subtotal), 0)
+        ),
+        gstAmount: round2(
+          billable.reduce((s, o) => s + Number(o.gst_amount), 0)
+        ),
+        total: round2(
+          billable.reduce((s, o) => s + Number(o.total), 0)
+        ),
       }
     : EMPTY_BILL;
 
@@ -63,20 +74,173 @@ async function buildSessionResponse(session) {
 
 async function getCurrentByTable(tableId) {
   const table = await Table.findById(tableId);
-  if (!table) throw new AppError('Table not found', 404, 'TABLE_NOT_FOUND');
+
+  if (!table) {
+    throw new AppError(
+      'Table not found',
+      404,
+      'TABLE_NOT_FOUND'
+    );
+  }
 
   const session = await DiningSession.findActiveByTable(tableId);
+
   if (!session) {
-    // Not an error — perfectly normal state before the first order is placed.
-    return { session: null, orders: [], runningBill: EMPTY_BILL };
+    return {
+      session: null,
+      orders: [],
+      runningBill: EMPTY_BILL,
+    };
   }
+
   return buildSessionResponse(session);
 }
 
 async function getById(sessionId) {
   const session = await DiningSession.findById(sessionId);
-  if (!session) throw new AppError('Session not found', 404, 'SESSION_NOT_FOUND');
+
+  if (!session) {
+    throw new AppError(
+      'Session not found',
+      404,
+      'SESSION_NOT_FOUND'
+    );
+  }
+
   return buildSessionResponse(session);
 }
 
-module.exports = { getCurrentByTable, getById, AppError };
+async function closeSession(sessionId) {
+  const client = await getClient();
+
+  try {
+    await client.query('BEGIN');
+
+    const sessionResult = await client.query(
+      `SELECT *
+       FROM dining_sessions
+       WHERE id = $1
+       FOR UPDATE`,
+      [sessionId]
+    );
+
+    const session = sessionResult.rows[0];
+
+    if (!session) {
+      throw new AppError(
+        'Session not found',
+        404,
+        'SESSION_NOT_FOUND'
+      );
+    }
+
+    // Idempotent: an already closed session is already in
+    // the desired final state.
+    if (!session.is_active) {
+      await client.query('COMMIT');
+
+      return {
+        session: serializeSession(session),
+        alreadyClosed: true,
+      };
+    }
+
+    const unbilledResult = await client.query(
+      `SELECT id, order_number, status
+       FROM orders
+       WHERE session_id = $1
+         AND status <> $2
+         AND bill_id IS NULL`,
+      [sessionId, OrderStatus.CANCELLED]
+    );
+
+    if (unbilledResult.rows.length > 0) {
+      throw new AppError(
+        'Session cannot be closed because there are unbilled orders',
+        409,
+        'UNBILLED_ORDERS_EXIST'
+      );
+    }
+
+    const billsResult = await client.query(
+      `SELECT *
+       FROM bills
+       WHERE session_id = $1
+         AND is_final = true
+       ORDER BY created_at`,
+      [sessionId]
+    );
+
+    if (billsResult.rows.length === 0) {
+      throw new AppError(
+        'Session cannot be closed because no finalized bill exists',
+        409,
+        'FINAL_BILL_NOT_FOUND'
+      );
+    }
+
+    for (const bill of billsResult.rows) {
+      const paymentResult = await client.query(
+        `SELECT id, status, amount, transaction_id
+         FROM payments
+         WHERE bill_id = $1
+           AND status = $2
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [bill.id, PaymentStatus.SUCCESSFUL]
+      );
+
+      if (paymentResult.rows.length === 0) {
+        throw new AppError(
+          `Session cannot be closed because bill ${bill.bill_number} is not paid`,
+          409,
+          'BILL_NOT_PAID'
+        );
+      }
+    }
+
+    const closedAt = new Date();
+
+    const closedSessionResult = await client.query(
+      `UPDATE dining_sessions
+       SET is_active = false,
+           closed_at = $2
+       WHERE id = $1
+       RETURNING *`,
+      [sessionId, closedAt]
+    );
+
+    const closedSession = closedSessionResult.rows[0];
+
+    await client.query(
+      `UPDATE tables
+       SET status = $2
+       WHERE id = $1`,
+      [session.table_id, TableStatus.AVAILABLE]
+    );
+
+    await client.query('COMMIT');
+
+    return {
+      session: serializeSession(closedSession),
+      alreadyClosed: false,
+    };
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (_) {
+      // Ignore rollback errors and preserve the original error.
+    }
+
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = {
+  getCurrentByTable,
+  getById,
+  closeSession,
+  AppError,
+};
