@@ -1,16 +1,18 @@
-// Billing request schemas (Zod). Client may only supply the sessionToken
-// path parameter — prices, totals, GST, restaurant/table ids are
-// derived server-side and never accepted from the client.
-
 const { z } = require('zod');
 
-const sessionTokenParam = z.object({ sessionToken: z.string().min(1, 'Invalid session token') });
+// Billing endpoints identify the dining session by its UUID.
+// Prices, totals, GST, restaurant/table IDs, and bill data are
+// always derived server-side.
 
-// Finalize body is intentionally empty/strict — no totals, prices, or
-// status fields accepted. The server computes everything.
+const sessionIdParam = z.object({
+  sessionId: z.string().uuid('Invalid session id'),
+});
+
+// Finalize body is intentionally empty/strict.
+// The server calculates all billing values.
 const finalizeBodySchema = z.object({}).strict();
 
 module.exports = {
-  sessionTokenParam,
+  sessionIdParam,
   finalizeBodySchema,
 };
