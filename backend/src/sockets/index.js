@@ -1,4 +1,3 @@
-cat > src/sockets/index.js <<'EOF'
 // Socket.IO foundation.
 // Attaches to the same HTTP server as Express.
 
@@ -165,4 +164,3 @@ function getIO() {
 }
 
 module.exports = { initSockets, getIO };
-EOF

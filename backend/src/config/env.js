@@ -17,6 +17,8 @@ const frontendOrigins = (process.env.CORS_ORIGIN || frontendBaseUrl)
   .filter(Boolean);
 
 const gstRate = Number(process.env.GST_RATE || 0.05);
+const upiVpa = process.env.UPI_VPA || 'cafe@upi';
+const upiPayeeName = process.env.UPI_PAYEE_NAME || 'Digital Cafe';
 
 module.exports = {
   nodeEnv,
@@ -27,6 +29,8 @@ module.exports = {
   frontendBaseUrl,
   frontendOrigins,
   gstRate,
+  upiVpa,
+  upiPayeeName,
 
   // Legacy compatibility for existing remote files
   NODE_ENV: nodeEnv,
