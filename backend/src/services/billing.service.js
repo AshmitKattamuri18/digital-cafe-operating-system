@@ -1,356 +1,184 @@
-// Billing business logic. Calculates running bills from authoritative DB data
-// (OrderItem unitPrice snapshots) and finalizes them into Bill records.
-// Client-supplied totals/prices/GST are never trusted — everything is
-// recomputed server-side using the same paise-integer, 5%-GST convention
-// as the customer ordering flow.
+const DiningSession = require('../models/DiningSession');
+const Order = require('../models/Order');
+const OrderItem = require('../models/OrderItem');
+const Bill = require('../models/Bill');
+const Table = require('../models/Table');
 
-const prisma = require('../config/db');
+const { generateBillNumber } = require('../utils/billNumber');
+const { computeBillTotals } = require('../utils/billing');
+const { TableStatus } = require('../utils/enums');
 const AppError = require('../utils/AppError');
-const { GST_RATE_PCT } = require('../config/constants');
-const { SOCKET_EVENTS } = require('../sockets/events');
-const { emitToKitchen, emitToOwner, emitToSession } = require('../sockets/emitters');
 
-// --- money helpers (paise integers) ---------------------------------------
-
-const toPaise = (decimal) => Math.round(Number(decimal) * 100);
-const paiseToRupees = (paise) => paise / 100;
-
-function makeBillNumber() {
-  const d = new Date();
-  const ymd =
-    String(d.getFullYear()).slice(2) +
-    String(d.getMonth() + 1).padStart(2, '0') +
-    String(d.getDate()).padStart(2, '0');
-  const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `BILL-${ymd}-${rand}`;
+function billingError(message, statusCode, code) {
+  const error = new AppError(message, statusCode);
+  error.code = code;
+  return error;
 }
 
-// --- bill calculation (authoritative, from OrderItem snapshots) -----------
-// Rule: Each order already has authoritative subtotal, GST, total computed
-// at order time using MenuItem.sellingPrice snapshot (OrderItem.unitPrice).
-// The running bill AGGREGATES these order totals — it does NOT recompute
-// from current menu prices. This preserves historical pricing and ensures
-// the running bill equals the sum of order totals exactly.
-//
-// Accepts an optional Prisma client (for use inside transactions).
-// When called from finalizeBill, pass the transaction client `tx` so
-// the order reads participate in the same transaction as the Bill creation
-// and DiningSession update.
-
-async function calculateBillFromSession(session, db = prisma) {
-  const orders = await db.order.findMany({
-    where: { diningSessionId: session.id },
-    include: {
-      items: {
-        select: {
-          id: true,
-          quantity: true,
-          unitPrice: true,
-          itemTotal: true,
-          specialRequest: true,
-          menuItem: { select: { id: true, name: true, isVeg: true } },
-        },
-      },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
-
-  if (!orders.length) {
-    throw new AppError('Cannot finalize a session with no orders.', 409, {
-      code: 'SESSION_NO_ORDERS',
-    });
-  }
-
-  // Aggregate from Order totals (which already used OrderItem snapshots).
-  // Summing order.subtotal / order.gst / order.total is the correct approach
-  // because each order's totals were computed authoritatively at order time.
-  let subtotalPaise = 0;
-  let gstPaise = 0;
-  let totalPaise = 0;
-  const orderSummaries = [];
-
-  for (const order of orders) {
-    const orderSubtotalPaise = toPaise(order.subtotal);
-    const orderGstPaise = toPaise(order.gst);
-    const orderTotalPaise = toPaise(order.total);
-
-    subtotalPaise += orderSubtotalPaise;
-    gstPaise += orderGstPaise;
-    totalPaise += orderTotalPaise;
-
-    const itemSummaries = order.items.map((item) => ({
-      id: item.id,
-      orderItemId: item.id,
-      menuItemId: item.menuItem ? item.menuItem.id : null,
-      name: item.menuItem ? item.menuItem.name : 'Unknown item',
-      isVeg: item.menuItem ? item.menuItem.isVeg : null,
-      quantity: item.quantity,
-      unitPrice: paiseToRupees(toPaise(item.unitPrice)),
-      itemTotal: paiseToRupees(toPaise(item.itemTotal)),
-      notes: item.specialRequest ?? undefined,
-    }));
-
-    orderSummaries.push({
-      id: order.id,
-      orderNumber: order.orderNumber,
-      status: order.status,
-      itemCount: order.items.length,
-      subtotal: paiseToRupees(orderSubtotalPaise),
-      gst: paiseToRupees(orderGstPaise),
-      total: paiseToRupees(orderTotalPaise),
-      items: itemSummaries,
-    });
-  }
-
-  // The aggregated totals must match the sum of order totals exactly.
-  // We use the summed paise values, not a recomputation from subtotal.
+function serializeBill(b) {
   return {
-    orders: orderSummaries,
-    orderCount: orders.length,
-    subtotal: paiseToRupees(subtotalPaise),
-    gst: paiseToRupees(gstPaise),
-    total: paiseToRupees(totalPaise),
+    id: b.id,
+    sessionId: b.session_id,
+    billNumber: b.bill_number,
+    subtotal: Number(b.subtotal),
+    gstAmount: Number(b.gst_amount),
+    total: Number(b.total),
+    isFinal: b.is_final,
+    createdAt: b.created_at,
   };
 }
 
-// --- running bill ----------------------------------------------------------
-// Returns the running bill (unfinalized) or the finalized bill if it exists.
-// The response clearly indicates whether the session is active and whether
-// a final bill exists.
+async function serializeOrderWithItems(o) {
+  const items = await OrderItem.listByOrder(o.id);
 
-async function getRunningBill(sessionToken) {
-  const session = await prisma.diningSession.findUnique({
-    where: { sessionToken },
-    include: {
-      table: { select: { id: true, tableNumber: true, status: true } },
-      orders: {
-        include: {
-          items: {
-            select: {
-              id: true,
-              quantity: true,
-              unitPrice: true,
-              itemTotal: true,
-              specialRequest: true,
-              menuItem: { select: { id: true, name: true, isVeg: true } },
-            },
-          },
-        },
-        orderBy: { createdAt: 'asc' },
-      },
-    },
-  });
+  return {
+    id: o.id,
+    orderNumber: o.order_number,
+    status: o.status,
+    subtotal: Number(o.subtotal),
+    gstAmount: Number(o.gst_amount),
+    total: Number(o.total),
+    items: items.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      unitPrice: Number(i.unit_price),
+    })),
+  };
+}
+
+async function getSessionOrThrow(sessionId) {
+  const session = await DiningSession.findById(sessionId);
 
   if (!session) {
-    throw new AppError('Invalid dining session.', 404);
+    throw billingError(
+      'Dining session not found',
+      404,
+      'SESSION_NOT_FOUND'
+    );
   }
 
-  const calc = await calculateBillFromSession(session);
+  return session;
+}
 
-  // Check if already finalized
-  const existingBill = await prisma.bill.findFirst({
-    where: { diningSessionId: session.id },
-    select: { id: true, billNumber: true, status: true, generatedAt: true, paidAt: true },
-  });
+// Customer: get currently unbilled orders and running totals.
+async function getRunningBill(sessionId) {
+  await getSessionOrThrow(sessionId);
 
-  const isFinalized = !!existingBill;
+  const orders = await Order.listUnbilledBySession(sessionId);
+  const totals = computeBillTotals(orders);
 
   return {
-    sessionToken: session.sessionToken,
-    sessionStatus: session.status,
-    table: session.table ? { id: session.table.id, tableNumber: session.table.tableNumber, status: session.table.status } : null,
-    orders: calc.orders,
-    orderCount: calc.orderCount,
-    subtotal: calc.subtotal,
-    gst: calc.gst,
-    total: calc.total,
-    bill: existingBill
-      ? {
-          id: existingBill.id,
-          billNumber: existingBill.billNumber,
-          status: existingBill.status,
-          generatedAt: existingBill.generatedAt,
-          paidAt: existingBill.paidAt,
-        }
-      : null,
-    finalized: isFinalized,
-    canFinalize: !isFinalized && session.status === 'ACTIVE' && calc.orders.length > 0,
+    sessionId,
+    bill: null,
+    orders: await Promise.all(
+      orders.map(serializeOrderWithItems)
+    ),
+    runningBill: totals,
   };
 }
 
-// --- finalize --------------------------------------------------------------
-// Creates the authoritative Bill record and transitions the DiningSession
-// to COMPLETED in a single transaction. Does NOT release the table.
-// Table release happens after payment verification (separate module).
+// Customer: finalize all currently unbilled,
+// non-cancelled orders into one bill.
+async function finalizeBill(sessionId) {
+  const session = await getSessionOrThrow(sessionId);
 
-async function finalizeBill(sessionToken, user) {
-  // Use a transaction with a unique constraint on Bill.diningSessionId
-  // to ensure atomic, concurrency-safe finalization.
+  const unbilled = await Order.listUnbilledBySession(sessionId);
 
-  try {
-    const result = await prisma.$transaction(async (tx) => {
-      // Re-read session inside transaction for safety
-      const session = await tx.diningSession.findUnique({
-        where: { sessionToken },
-        include: {
-          table: { select: { id: true, tableNumber: true, status: true } },
-          orders: {
-            where: {},
-            include: {
-              items: {
-                select: {
-                  id: true,
-                  quantity: true,
-                  unitPrice: true,
-                  itemTotal: true,
-                  menuItem: { select: { id: true, name: true } },
-                },
-              },
-            },
-            orderBy: { createdAt: 'asc' },
-          },
-        },
-      });
+  if (unbilled.length === 0) {
+    throw billingError(
+      'No unbilled orders in this session',
+      409,
+      'NO_BILLABLE_ORDERS'
+    );
+  }
 
-      if (!session) {
-        throw new AppError('Invalid dining session.', 404);
-      }
+  const totals = computeBillTotals(unbilled);
 
-      if (session.status !== 'ACTIVE') {
-        throw new AppError(
-          `Cannot finalize a ${session.status} session.`,
-          409,
-          { code: 'SESSION_NOT_ACTIVE' }
-        );
-      }
+  let bill;
+  let attempts = 0;
 
-      if (!session.orders || session.orders.length === 0) {
-        throw new AppError('Cannot finalize a session with no orders.', 409, {
-          code: 'SESSION_NO_ORDERS',
-        });
-      }
-
-      // Calculate from OrderItem snapshots using the transaction client
-      const calc = await calculateBillFromSession(session, tx);
-
-      // Create bill + update session atomically.
-      // The unique constraint on Bill.diningSessionId will prevent
-      // duplicate finalization if two requests hit this simultaneously.
-      const bill = await tx.bill.create({
-        data: {
-          restaurantId: session.restaurantId,
-          tableId: session.tableId,
-          diningSessionId: session.id,
-          billNumber: makeBillNumber(),
-          subtotal: calc.subtotal,
-          gst: calc.gst,
-          total: calc.total,
-          status: 'UNPAID',
-        },
-      });
-
-      // Transition session to COMPLETED (finalized for checkout)
-      // Do NOT release the table — that happens after payment.
-      await tx.diningSession.update({
-        where: { id: session.id },
-        data: { status: 'COMPLETED', completedAt: new Date() },
-      });
-
-      // Return the created bill and orders for the response
-      return { bill, orders: calc.orders, orderCount: calc.orderCount };
-    });
-
-    // The transaction returns the created bill, but we need to fetch it with table relation
-    // for the response payload. Re-query to get the table.
-    const billWithTable = await prisma.bill.findUnique({
-      where: { id: result.bill.id },
-      include: { table: { select: { tableNumber: true } } },
-    });
-    
-    const bill = billWithTable;
-    const orders = result.orders;
-    const orderCount = result.orderCount;
-    // Emit after commit — never let socket failure roll back DB.
-    const payload = {
-      billId: bill.id,
-      billNumber: bill.billNumber,
-      diningSessionId: bill.diningSessionId,
-      sessionToken: sessionToken,
-      tableNumber: bill.table ? bill.table.tableNumber : null,
-      subtotal: bill.subtotal,
-      gst: bill.gst,
-      total: bill.total,
-      orderCount: orderCount,
-      status: bill.status,
-      sessionStatus: 'COMPLETED',
-      generatedAt: bill.generatedAt,
-    };
+  while (!bill) {
+    attempts++;
 
     try {
-      emitToSession(sessionToken, SOCKET_EVENTS.BILL_FINALIZED, payload);
-      emitToKitchen(SOCKET_EVENTS.BILL_FINALIZED, payload);
-      emitToOwner(SOCKET_EVENTS.BILL_FINALIZED, payload);
-    } catch (err) {
-      // eslint-disable-next-line no-console
-      console.error('[socket emit] billing:', err.message);
-    }
-
-    return {
-      id: bill.id,
-      billNumber: bill.billNumber,
-      subtotal: bill.subtotal,
-      gst: bill.gst,
-      total: bill.total,
-      status: bill.status,
-      generatedAt: bill.generatedAt,
-      orderCount: orderCount,
-      orders: orders,
-    };
-  } catch (err) {
-    // Handle unique constraint violation (duplicate bill)
-    if (err && err.code === 'P2002' && err.meta?.target?.includes('diningSessionId')) {
-      throw new AppError('A bill already exists for this session.', 409, {
-        code: 'BILL_ALREADY_EXISTS',
+      bill = await Bill.create({
+        sessionId,
+        billNumber: generateBillNumber(),
+        subtotal: totals.subtotal,
+        gstAmount: totals.gstAmount,
+        total: totals.total,
+        isFinal: true,
       });
+    } catch (err) {
+      if (err.code === '23505' && attempts < 3) {
+        continue;
+      }
+
+      throw err;
     }
-    throw err;
   }
+
+  await Order.attachToBill(
+    unbilled.map((order) => order.id),
+    bill.id
+  );
+
+  await Table.updateStatus(
+    session.table_id,
+    TableStatus.PAYMENT_PENDING
+  );
+
+  const orders = await Promise.all(
+    unbilled.map(serializeOrderWithItems)
+  );
+
+  return {
+    bill: serializeBill(bill),
+    orders,
+  };
 }
 
-// --- staff: get bill by id -------------------------------------------------
-
+// Staff: get bill by ID.
 async function getBillById({ restaurantId, billId }) {
-  const bill = await prisma.bill.findFirst({
-    where: { id: billId, restaurantId },
-    include: {
-      diningSession: {
-        include: {
-          orders: {
-            select: {
-              id: true,
-              orderNumber: true,
-              status: true,
-              subtotal: true,
-              gst: true,
-              total: true,
-              createdAt: true,
-            },
-            orderBy: { createdAt: 'asc' },
-          },
-        },
-      },
-      table: { select: { tableNumber: true } },
-    },
-  });
+  const bill = await Bill.findById(billId);
 
-  if (!bill) throw new AppError('Bill not found.', 404);
-  return bill;
+  if (!bill) {
+    throw billingError(
+      'Bill not found',
+      404,
+      'BILL_NOT_FOUND'
+    );
+  }
+
+  // bills does not have restaurant_id.
+  // Verify ownership through dining_sessions.
+  const session = await DiningSession.findById(
+    bill.session_id
+  );
+
+  if (!session || session.restaurant_id !== restaurantId) {
+    throw billingError(
+      'Bill not found',
+      404,
+      'BILL_NOT_FOUND'
+    );
+  }
+
+  const billOrders = await Order.listByBillId(billId);
+
+  const orders = await Promise.all(
+    billOrders.map(serializeOrderWithItems)
+  );
+
+  return {
+    bill: serializeBill(bill),
+    orders,
+  };
 }
 
 module.exports = {
   getRunningBill,
   finalizeBill,
   getBillById,
-  calculateBillFromSession,
-  makeBillNumber,
+  AppError,
 };
