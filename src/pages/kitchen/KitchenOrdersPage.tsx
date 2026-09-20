@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PackageCheck, Search, Soup } from "lucide-react";
 import type { KitchenQueue } from "../../types/kitchen";
@@ -6,7 +6,6 @@ import { useKitchen } from "../../store/kitchen";
 import { useNow } from "../../hooks/useNow";
 import { cn } from "../../lib/utils";
 import { filterTickets, isTicketDelayed, queueOf, sortTickets } from "../../services/mockKitchenService";
-import { KitchenDemoControls } from "../../components/kitchen/KitchenDemoControls";
 import { KitchenOrderCard } from "../../components/kitchen/KitchenOrderCard";
 import { EmptyState } from "../../components/ui/States";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -33,22 +32,17 @@ const EMPTY_COPY: Record<KitchenQueue, { title: string; message: string }> = {
 /* Full order management: four queue columns (or a focused filtered list),
    search, sort, timers, delays and one-tap status actions. */
 export function KitchenOrdersPage() {
+  const kitchen = useKitchen();
   const {
     tickets,
     startPreparing,
     markReady,
     markServed,
-    simulateNewOrder,
-    simulateRequest,
-    simulateDelay,
-    resetDemo,
-    refreshCustomerTickets,
-  } = useKitchen();
+  } = kitchen;
   const now = useNow(1000);
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"auto" | "oldest" | "newest" | "delayed" | "table">("auto");
-  const [loading, setLoading] = useState(true);
 
   const statusParam = params.get("status");
   const queue: KitchenQueue =
@@ -59,16 +53,6 @@ export function KitchenOrdersPage() {
     statusParam === "delayed"
       ? statusParam
       : "all";
-
-  useEffect(() => {
-    refreshCustomerTickets();
-    const t = window.setTimeout(() => {
-      setLoading(false);
-    }, 550);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, [refreshCustomerTickets]);
 
   const setQueue = (q: KitchenQueue) => {
     if (q === "all") setParams({}, { replace: true });
@@ -102,10 +86,6 @@ export function KitchenOrdersPage() {
   }, [visible, queue, sort, now]);
 
   const handleAction = (id: string) => {
-    if (id.startsWith("delay:")) {
-      simulateDelay(id.slice("delay:".length));
-      return;
-    }
     const ticket = tickets.find((t) => t.order.id === id);
     if (!ticket) return;
     if (ticket.order.status === "preparing") markReady(id);
@@ -209,7 +189,7 @@ export function KitchenOrdersPage() {
         })}
       </div>
 
-      {loading ? (
+      {kitchen.loading ? (
         <LoadingState message="Loading the pass…" />
       ) : ordered.length === 0 ? (
         <EmptyState
@@ -253,8 +233,6 @@ export function KitchenOrdersPage() {
           ))}
         </div>
       )}
-
-      <KitchenDemoControls onNewOrder={simulateNewOrder} onNewRequest={simulateRequest} onReset={resetDemo} />
     </div>
   );
 }

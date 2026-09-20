@@ -33,7 +33,7 @@ export function KitchenLoginPage() {
     login(email, password, 'KITCHEN').then((ok) => {
       setBusy(false);
       if (ok) {
-        // Sync the kitchen mock store so operational data (tickets, requests) stays available.
+        // Sync the kitchen local display name so the shell greeting works.
         kitchenLogin(email, password);
         void navigate('/kitchen/dashboard', { replace: true });
       } else {

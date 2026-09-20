@@ -1,18 +1,17 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { AlarmClock, CookingPot, HandPlatter, Inbox, PartyPopper } from "lucide-react";
 import { useKitchen } from "../../store/kitchen";
 import { useNow } from "../../hooks/useNow";
 import { isTicketDelayed, minsAgo, queueOf } from "../../services/mockKitchenService";
-import { KitchenDemoControls } from "../../components/kitchen/KitchenDemoControls";
 import { KitchenOrderCard } from "../../components/kitchen/KitchenOrderCard";
 import { Card, CardContent } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/States";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Skeleton } from "../../components/ui/Skeleton";
+import { Link } from "react-router-dom";
+import { AlarmClock, CookingPot, HandPlatter, Inbox, PartyPopper } from "lucide-react";
 
 /* Operations overview: queue counts, live new arrivals, demo controls. */
 export function KitchenDashboardPage() {
+  const kitchen = useKitchen();
   const {
     staff,
     tickets,
@@ -20,30 +19,10 @@ export function KitchenDashboardPage() {
     startPreparing,
     markReady,
     markServed,
-    simulateNewOrder,
-    simulateRequest,
-    simulateDelay,
-    resetDemo,
-    refreshCustomerTickets,
-  } = useKitchen();
+  } = kitchen;
   const now = useNow(1000);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    refreshCustomerTickets();
-    const t = window.setTimeout(() => {
-      setLoading(false);
-    }, 550);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, [refreshCustomerTickets]);
 
   const handleAction = (id: string) => {
-    if (id.startsWith("delay:")) {
-      simulateDelay(id.slice("delay:".length));
-      return;
-    }
     const ticket = tickets.find((t) => t.order.id === id);
     if (!ticket) return;
     if (ticket.order.status === "preparing") markReady(id);
@@ -51,7 +30,7 @@ export function KitchenDashboardPage() {
     else startPreparing(id);
   };
 
-  if (loading) {
+  if (kitchen.loading) {
     return (
       <div className="flex flex-col gap-4" aria-label="Loading dashboard">
         <Skeleton className="h-10 w-64" />
@@ -156,8 +135,6 @@ export function KitchenDashboardPage() {
           </div>
         )}
       </section>
-
-      <KitchenDemoControls onNewOrder={simulateNewOrder} onNewRequest={simulateRequest} onReset={resetDemo} />
 
       <Card>
         <CardContent className="type-caption pt-4">

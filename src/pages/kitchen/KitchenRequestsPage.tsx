@@ -99,7 +99,8 @@ function RequestRow({
 /* Waiter/staff requests: priority, lifecycle timestamps, search and status
    filters — pending queue plus same-session history. */
 export function KitchenRequestsPage() {
-  const { requests, acknowledgeRequest, resolveRequest, simulateRequest } = useKitchen();
+  const kitchen = useKitchen();
+  const { requests, acknowledgeRequest, resolveRequest } = kitchen;
   const [filter, setFilter] = useState<RequestFilter>("all");
   const [query, setQuery] = useState("");
 
@@ -123,17 +124,17 @@ export function KitchenRequestsPage() {
       });
   }, [requests, filter, query]);
 
-  const pending = requests.filter((r) => r.status === "open");
+  const pending = kitchen.requests.filter((r) => r.status === "open");
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Waiter requests"
-        subtitle={`${String(pending.length)} pending · ${String(requests.length - pending.length)} handled this session`}
+        subtitle={`${String(pending.length)} pending · ${String(kitchen.requests.length - pending.length)} handled this session`}
         actions={
           <button
             type="button"
-            onClick={simulateRequest}
+            disabled
             className="flex h-10 items-center gap-1.5 rounded-xl border border-dashed border-warning/60 px-3 text-[0.8125rem] font-semibold text-warning hover:bg-warning-bg/50"
           >
             <BellRing className="size-4" aria-hidden />
