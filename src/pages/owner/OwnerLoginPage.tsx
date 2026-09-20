@@ -58,7 +58,7 @@ export function OwnerLoginPage() {
         <Card>
           <CardHeader>
             <CardTitle className="type-section-heading">Owner sign-in</CardTitle>
-            <CardDescription>Management console access. Demo only — no real authentication yet.</CardDescription>
+            <CardDescription>Management console access — JWT-verified against the backend.</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="flex flex-col gap-3" aria-label="Owner sign in">
