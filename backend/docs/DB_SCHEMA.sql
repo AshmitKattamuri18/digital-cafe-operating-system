@@ -169,3 +169,7 @@ CREATE INDEX idx_orders_session ON orders(session_id);
 CREATE INDEX idx_order_items_order ON order_items(order_id);
 CREATE INDEX idx_sessions_table_active ON dining_sessions(table_id) WHERE is_active = true;
 CREATE INDEX idx_tables_qr ON tables(qr_token);
+
+CREATE UNIQUE INDEX idx_payments_one_live_per_bill
+ON payments(bill_id)
+WHERE status IN ('INITIATED', 'PENDING', 'SUCCESSFUL');

@@ -1,46 +1,55 @@
-// Payment request schemas (Zod). Client may only supply payment method and
-// optional provider reference. Amounts, totals, bill/session/table IDs are
-// never accepted from the client.
-
 const { z } = require('zod');
 
-const sessionTokenParam = z.object({
-  sessionToken: z.string().min(1, 'Invalid session token'),
+const sessionIdParam = z.object({
+  sessionId: z.string().uuid('Invalid session id'),
 });
 
 const paymentIdParam = z.object({
   paymentId: z.string().uuid('Invalid payment id'),
 });
 
+const paymentRouteIdParam = z.object({
+  id: z.string().uuid('Invalid payment id'),
+});
+
 const billIdParam = z.object({
   billId: z.string().uuid('Invalid bill id'),
 });
 
+const paymentIdBody = z.object({
+  paymentId: z.string().uuid('Invalid payment id'),
+});
+
 const initiateBodySchema = z
   .object({
-    method: z.enum(['UPI', 'CARD', 'CASH']).optional(),
-    providerReference: z.string().max(200).optional(),
+    method: z
+      .enum(['UPI', 'CARD', 'CASH'])
+      .optional()
+      .default('UPI'),
   })
   .strict();
 
 const verifyBodySchema = z
   .object({
-    transactionId: z.string().min(1, 'transactionId is required').max(200).optional(),
+    paymentId: z.string().uuid('Invalid payment id'),
+    transactionId: z
+      .string()
+      .min(1, 'transactionId cannot be empty')
+      .max(100, 'transactionId is too long')
+      .optional(),
   })
   .strict();
 
 const cancelBodySchema = z.object({}).strict();
 
-const failBodySchema = z
-  .object({
-    reason: z.string().max(500).optional(),
-  })
-  .strict();
+const failBodySchema = z.object({}).strict();
 
 module.exports = {
-  sessionTokenParam,
+  sessionIdParam,
   paymentIdParam,
+  paymentRouteIdParam,
   billIdParam,
+  paymentIdBody,
   initiateBodySchema,
   verifyBodySchema,
   cancelBodySchema,
