@@ -1,153 +1,132 @@
-import { useEffect } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Receipt, UtensilsCrossed } from "lucide-react";
-import { formatINR } from "../../lib/utils";
-import { useCustomerSession } from "../../hooks/useCustomerSession";
-import { formatOrderTime } from "../../lib/orders";
-import { useCart } from "../../store/cart";
-import { useTableContext } from "../../hooks/useTableContext";
-import { restaurant } from "../../data/restaurant";
-import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/Card";
-import { EmptyState } from "../../components/ui/States";
-import { PageHeader } from "../../components/ui/PageHeader";
+import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useCustomerSession } from '../../hooks/useCustomerSession';
+import { useCustomerBill } from '../../hooks/useCustomerBill';
+import { post } from '../../lib/api';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { EmptyState } from '../../components/ui/States';
+import { LoadingState } from '../../components/ui/LoadingState';
+import { formatINR } from '../../lib/utils';
 
-/* Final-bill review: frozen snapshot of all unpaid session orders.
-   Proceeding moves to /customer/payment; nothing is charged here. */
 export function CustomerCheckoutPage() {
-  const { checkout, lastPaid, ensureCheckout } = useCart();
-  const { tableDisplay } = useTableContext();
-  const { search } = useLocation();
   const navigate = useNavigate();
+  const { session, loading: sessionLoading } = useCustomerSession();
+  const { bill, loading: billLoading, error: billError, refetch: refetchBill } = useCustomerBill();
+  const [finalizing, setFinalizing] = React.useState(false);
 
-  const { session } = useCustomerSession();
-  const tableId = tableDisplay ? `t-${String(tableDisplay).padStart(2, "0")}` : "t-00";
-
-  useEffect(() => {
-    if (session?.sessionToken) {
-      ensureCheckout(session.sessionToken, tableId, String(tableDisplay));
+  React.useEffect(() => {
+    if (sessionLoading || billLoading) return;
+    if (!session || session.status !== 'ACTIVE') {
+      navigate('/customer/menu', { replace: true });
     }
-  }, [session?.sessionToken, tableId, tableDisplay, ensureCheckout]);
+  }, [sessionLoading, billLoading, session, navigate]);
 
-  if (!session?.sessionToken) {
-    return (
-      <div className="flex flex-col gap-4">
-        <PageHeader title="Final bill" subtitle="Review before payment." />
-        <EmptyState
-          icon={Receipt}
-          title="No active session"
-          message="Open checkout from your table's bill to review the final amount."
-        />
-      </div>
-    );
-  }
+  React.useEffect(() => {
+    if (bill?.bill && session?.sessionToken) {
+      navigate('/customer/payment', { replace: true });
+    }
+  }, [bill?.bill, session?.sessionToken, navigate]);
 
-  if (!checkout) {
-    if (lastPaid && lastPaid.bill.sessionId === session?.sessionToken) {
-      return (
-        <div className="flex flex-col gap-4">
-          <PageHeader title="Final bill" subtitle={`Table ${String(tableDisplay)}`} />
-          <EmptyState
-            icon={Receipt}
-            title="Already paid"
-            message={`${lastPaid.bill.billNumber} is settled — view your paid receipt instead of checking out again.`}
-            actionLabel="View paid receipt"
-            onAction={() => {
-              void navigate(`/customer/receipt${search}`);
-            }}
-          />
-        </div>
+  const handleFinalize = React.useCallback(async () => {
+    if (!session?.sessionToken || bill?.bill) return;
+    setFinalizing(true);
+    try {
+      const res = await post<{ success: boolean; message: string; bill: unknown }>(
+        `/api/billing/session/${encodeURIComponent(session.sessionToken)}/finalize`,
+        {}
       );
+      if (res.success) {
+        refetchBill();
+      }
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'status' in err && (err as { status: number }).status === 409) {
+        refetchBill();
+      }
+    } finally {
+      setFinalizing(false);
     }
+  }, [session, bill, refetchBill]);
+
+  if (sessionLoading || billLoading) {
     return (
-      <div className="flex flex-col gap-4">
-        <PageHeader title="Final bill" subtitle={`Table ${String(tableDisplay)}`} />
-        <EmptyState
-          icon={UtensilsCrossed}
-          title="There is nothing to bill"
-          message="No unpaid orders in this session — place an order first."
-          actionLabel="Browse menu"
-          onAction={() => {
-            void navigate(`/customer/menu${search}`);
-          }}
-        />
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <LoadingState message="Loading checkout…" />
       </div>
     );
   }
 
-  const groups = checkout.orderIds.map((id) => ({
-    orderNumber: checkout.orderNumbers[checkout.orderIds.indexOf(id)] ?? id,
-    items: checkout.items.filter((i) => i.orderId === id),
-  }));
+  if (!session || session.status !== 'ACTIVE') {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Checkout not available" message="Your dining session is not active." />
+      </div>
+    );
+  }
+
+  if (billError) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Could not load bill</p>
+          <p className="type-caption text-muted mt-1">{billError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!bill || !bill.orders.length) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Nothing to checkout" message="There are no orders to bill yet." />
+      </div>
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader title="Final bill" subtitle={`Table ${checkout.tableDisplay} · ${checkout.billNumber}`} />
-
-      <Card aria-label="Final bill review">
+    <div className="mx-auto max-w-xl px-4 py-6">
+      <PageHeader title="Checkout" subtitle="Review your bill before payment." />
+      <Card className="mt-4">
         <CardHeader>
-          <div className="text-center">
-            <CardTitle className="font-display text-lg">{restaurant.name}</CardTitle>
-            <p className="type-caption mt-0.5">{restaurant.address}</p>
-            <p className="type-caption mt-2">
-              Bill {checkout.billNumber} · {formatOrderTime(new Date(checkout.generatedAt))}
-            </p>
-          </div>
+          <CardTitle className="text-base">Order summary</CardTitle>
         </CardHeader>
-        <CardContent>
-          {groups.map((g) => (
-            <section key={g.orderNumber} aria-label={`Order ${g.orderNumber}`} className="mb-3">
-              <h3 className="type-label text-muted">Order {g.orderNumber}</h3>
-              <ul className="type-body mt-1 flex flex-col gap-1">
-                {g.items.map((item, i) => (
-                  <li key={`${item.menuItemId}-${String(i)}`}>
-                    <div className="flex justify-between gap-2">
-                      <span>
-                        {item.name} × {String(item.quantity)}
-                      </span>
-                      <span className="type-price">{formatINR(item.lineTotal)}</span>
-                    </div>
-                    {item.notes && <p className="type-caption">Note: {item.notes}</p>}
-                  </li>
-                ))}
-              </ul>
-            </section>
+        <CardContent className="flex flex-col gap-3">
+          {bill.orders.map((order) => (
+            <div key={order.id} className="flex justify-between gap-4">
+              <div>
+                <p className="type-body font-medium">{order.orderNumber}</p>
+                <p className="type-caption text-muted">{order.status} · {order.itemCount} items</p>
+              </div>
+              <p className="type-body text-right">{formatINR(order.total)}</p>
+            </div>
           ))}
-
-          <dl aria-live="polite" className="type-body flex flex-col gap-1.5 border-t border-border pt-3">
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted">Subtotal</dt>
-              <dd className="type-price">{formatINR(checkout.subtotal)}</dd>
+          <div className="flex flex-col gap-2 border-t border-dashed pt-3">
+            <div className="flex justify-between">
+              <span className="type-body">Subtotal</span>
+              <span className="type-body">{formatINR(bill.subtotal)}</span>
             </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-muted">GST ({restaurant.taxRatePct}%)</dt>
-              <dd className="type-price">{formatINR(checkout.tax)}</dd>
+            <div className="flex justify-between">
+              <span className="type-body">GST</span>
+              <span className="type-body">{formatINR(bill.gst)}</span>
             </div>
-            <div className="flex justify-between gap-2 border-t border-border pt-2 text-base">
-              <dt className="font-bold">Grand total</dt>
-              <dd className="type-price text-lg">{formatINR(checkout.total)}</dd>
+            <div className="flex justify-between border-t border-dashed pt-2">
+              <span className="type-body font-semibold">Total</span>
+              <span className="type-body font-semibold">{formatINR(bill.total)}</span>
             </div>
-          </dl>
-
-          <div className="mt-4 flex flex-col gap-2">
-            <Link
-              to={`/customer/payment${search}`}
-              className="flex h-12 items-center justify-center rounded-xl bg-espresso-700 text-[0.9375rem] font-semibold text-amber-50 hover:bg-espresso-800"
-            >
-              Proceed to payment · {formatINR(checkout.total)}
-            </Link>
-            <Link
-              to={`/customer/bill${search}`}
-              className="type-body py-1 text-center font-semibold text-espresso-700 hover:underline"
-            >
-              Back to running bill
-            </Link>
           </div>
         </CardContent>
+        <CardFooter className="flex flex-col gap-2">
+          <Button onClick={handleFinalize} disabled={finalizing || !!bill.bill || !bill.canFinalize}>
+            {finalizing ? 'Finalizing…' : !!bill.bill ? 'Already finalized' : 'Proceed to payment'}
+          </Button>
+          {!bill.canFinalize && bill.orders.length > 0 && (
+            <p className="type-caption text-muted text-center">
+              Bill cannot be finalized right now. Please wait.
+            </p>
+          )}
+        </CardFooter>
       </Card>
-
-      <p className="type-caption text-center">
-        Locked for review — new orders refresh this bill only before payment starts.
-      </p>
     </div>
   );
 }

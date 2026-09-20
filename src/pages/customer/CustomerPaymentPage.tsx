@@ -1,267 +1,416 @@
-import { useEffect } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { BadgeCheck, FlaskConical, Loader2, QrCode, Receipt, XCircle } from "lucide-react";
-import { formatINR } from "../../lib/utils";
-import { useCustomerSession } from "../../hooks/useCustomerSession";
-import { useCart } from "../../store/cart";
-import { useTableContext } from "../../hooks/useTableContext";
-import { MockUpiQr } from "../../components/customer/MockUpiQr";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent } from "../../components/ui/Card";
-import { EmptyState } from "../../components/ui/States";
-import { PageHeader } from "../../components/ui/PageHeader";
+import * as React from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useCustomerSession } from '../../hooks/useCustomerSession';
+import { useCustomerBill } from '../../hooks/useCustomerBill';
+import { useSocket } from '../../hooks/useSocket';
+import { post, get } from '../../lib/api';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { EmptyState } from '../../components/ui/States';
+import { LoadingState } from '../../components/ui/LoadingState';
+import { formatINR } from '../../lib/utils';
 
-/* Mock UPI payment. State machine lives in the store; "I have paid" only
-   opens the pending state — success/failure/cancel come from the labeled
-   demo panel, and a real gateway will replace those calls. */
+interface PaymentInfo {
+  id: string;
+  transactionId?: string;
+  status: string;
+  amount: number;
+  upiAccount: string;
+  upiName: string;
+  upiRef?: string;
+  upiPa?: string;
+  upiVpa: string;
+  expiry?: string;
+}
+
+interface PaymentStatusResponse {
+  success: boolean;
+  message: string;
+  paymentStatus: string;
+  paymentId?: string;
+  transactionId?: string;
+}
+
 export function CustomerPaymentPage() {
-  const {
-    checkout,
-    payment,
-    lastPaid,
-    ensureDemoSession,
-    ensureCheckout,
-    beginPayment,
-    confirmPaidIntent,
-    resolvePayment,
-    cancelPayment,
-    retryPayment,
-  } = useCart();
-  const { tableNumber, tableDisplay } = useTableContext();
-  const { search } = useLocation();
   const navigate = useNavigate();
+  const { session, loading: sessionLoading } = useCustomerSession();
+  const { bill, loading: billLoading, error: billError, refetch: refetchBill } = useCustomerBill();
+  const { socket, on, off, connected } = useSocket();
 
-  const { session } = useCustomerSession();
-  const tableId = tableNumber ? `t-${tableNumber.padStart(2, "0")}` : "t-00";
+  const [initializing, setInitializing] = React.useState(false);
+  const [initStage, setInitStage] = React.useState<'idle' | 'finalizing'>('idle');
+  const [initError, setInitError] = React.useState<string | null>(null);
+  const [payment, setPayment] = React.useState<PaymentInfo | null>(null);
+  const [paymentStatus, setPaymentStatus] = React.useState<string | null>(null);
+  const [verifying, setVerifying] = React.useState(false);
+  const [verifyError, setVerifyError] = React.useState<string | null>(null);
 
-  useEffect(() => {
-    if (session?.sessionToken) {
-      ensureDemoSession(session.sessionToken, tableId);
-      ensureCheckout(session.sessionToken, tableId, String(tableDisplay));
+  const navRef = React.useRef(false);
+  const sessionTokenRef = React.useRef<string | null>(null);
+  const paymentIdRef = React.useRef<string | null>(null);
+  const billRef = React.useRef<ReturnType<typeof useCustomerBill>['bill'] | null>(null);
+  const socketRef = React.useRef<ReturnType<typeof useSocket>['socket'] | null>(null);
+
+  React.useEffect(() => {
+    sessionTokenRef.current = session?.sessionToken ?? null;
+  }, [session?.sessionToken]);
+
+  React.useEffect(() => {
+    billRef.current = bill;
+  }, [bill]);
+
+  React.useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
+
+  React.useEffect(() => {
+    if (sessionLoading || billLoading) return;
+    if (!session || session.status !== 'ACTIVE') {
+      navigate('/customer/menu', { replace: true });
     }
-  }, [session?.sessionToken, tableId, tableDisplay, ensureDemoSession, ensureCheckout]);
+  }, [sessionLoading, billLoading, session, navigate]);
 
-  useEffect(() => {
-    if (checkout && !payment) beginPayment();
-  }, [checkout, payment, beginPayment]);
+  React.useEffect(() => {
+    const token = sessionTokenRef.current;
+    const sock = socketRef.current;
+    if (!token || !sock) return;
+    const handlePaymentVerified = React.useCallback((payload: unknown) => {
+      const data = payload as { sessionToken?: string; diningSessionId?: string; paymentId?: string; transactionId?: string; status?: string } | null;
+      if (!data) return;
+      if (data.sessionToken === token || data.diningSessionId) {
+        const refresh = async () => {
+          try {
+            const res = await get<PaymentStatusResponse>(
+              `/api/payments/status/${encodeURIComponent(token)}`
+            );
+            if (res.success) {
+              setPaymentStatus(res.paymentStatus);
+              if (res.paymentId) paymentIdRef.current = res.paymentId;
+              if (res.transactionId) {
+                setPayment((prev) => prev ? { ...prev, transactionId: res.transactionId } : prev);
+              }
+              if (res.paymentStatus === 'PAID' && !navRef.current) {
+                navRef.current = true;
+                setTimeout(() => navigate('/customer/receipt', { replace: true }), 300);
+              }
+            }
+          } catch {}
+        };
+        refresh();
+      }
+    }, [token, navigate]);
 
-  if (!session?.sessionToken) {
+    on('payment:verified', handlePaymentVerified);
+    return () => {
+      off('payment:verified', handlePaymentVerified);
+    };
+  }, [connected, on, off]);
+
+  const initPayment = React.useCallback(async () => {
+    const curToken = sessionTokenRef.current;
+    const curBill = billRef.current;
+    if (!curToken || !curBill || !session?.tableId) return;
+    if (initStage !== 'idle') return;
+    if (payment) return;
+
+    if (!curBill.bill) {
+      setInitializing(true);
+      setInitError(null);
+      setInitStage('finalizing');
+      try {
+        const finalizeRes = await post<{ success: boolean; message: string }>(
+          `/api/billing/session/${encodeURIComponent(curToken)}/finalize`,
+          {}
+        );
+        if (!finalizeRes.success) {
+          setInitError(finalizeRes.message ?? 'Could not finalize bill.');
+          setInitializing(false);
+          setInitStage('idle');
+          return;
+        }
+        refetchBill();
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (!bill?.bill) {
+          setInitError('Bill could not be finalized.');
+          setInitializing(false);
+          setInitStage('idle');
+          return;
+        }
+      } catch (err: unknown) {
+        setInitError(err instanceof Error ? err.message : 'Network error.');
+        setInitializing(false);
+        setInitStage('idle');
+        return;
+      }
+    }
+
+    if (!bill?.bill) {
+      setInitError('Bill not available.');
+      return;
+    }
+
+    setInitializing(true);
+    try {
+      const res = await post<{ success: boolean; message: string; payment: PaymentInfo }>(
+        '/api/payments/session/' + encodeURIComponent(curToken),
+        {}
+      );
+
+      if (res.success && res.payment) {
+        setPayment(res.payment);
+        setPaymentStatus(res.payment.status);
+        paymentIdRef.current = res.payment.id;
+      } else {
+        setInitError(res.message ?? 'Could not initiate payment.');
+      }
+    } catch (err: unknown) {
+      setInitError(err instanceof Error ? err.message : 'Network error.');
+    } finally {
+      setInitializing(false);
+      setInitStage('idle');
+    }
+  }, [session, bill, initStage, payment, refetchBill]);
+
+  React.useEffect(() => {
+    if (!session) return;
+    if (session.status === 'ACTIVE' && bill && bill.bill && !payment && initStage === 'idle') {
+      initPayment();
+    }
+  }, [session, session?.status, bill, bill?.bill, payment, initStage, initPayment]);
+
+  const handleVerify = React.useCallback(async () => {
+    if (!payment || !payment.id || paymentStatus === 'PAID') return;
+    setVerifying(true);
+    setVerifyError(null);
+    const token = sessionTokenRef.current;
+    if (!token) {
+      setVerifyError('Session token not available.');
+      setVerifying(false);
+      return;
+    }
+    try {
+      const res = await post<PaymentStatusResponse>(
+        '/api/payments/session/' + encodeURIComponent(token) + '/verify',
+        {
+          transactionId: payment.transactionId,
+        }
+      );
+      if (res.success) {
+        setPaymentStatus(res.paymentStatus);
+        if (res.paymentId) paymentIdRef.current = res.paymentId;
+        if (res.transactionId) {
+          setPayment((prev) => prev ? { ...prev, transactionId: res.transactionId } : prev);
+        }
+        if (res.paymentStatus === 'PAID' && !navRef.current) {
+          navRef.current = true;
+          setTimeout(() => navigate('/customer/receipt', { replace: true }), 300);
+        }
+      } else {
+        setVerifyError(res.message ?? 'Payment verification failed.');
+        try {
+          const statusRes = await get<PaymentStatusResponse>(
+            `/api/payments/status/${encodeURIComponent(token)}`
+          );
+          if (statusRes.success) {
+            setPaymentStatus(statusRes.paymentStatus);
+          }
+        } catch {}
+      }
+    } catch (err: unknown) {
+      setVerifyError(err instanceof Error ? err.message : 'Verification network error.');
+    } finally {
+      setVerifying(false);
+    }
+  }, [payment, paymentStatus, sessionTokenRef.current, navigate]);
+
+  if (sessionLoading || billLoading) {
     return (
-      <div className="flex flex-col gap-4">
-        <PageHeader title="Payment" subtitle="UPI checkout." />
-        <EmptyState
-          icon={QrCode}
-          title="No active session"
-          message="Open payment from your table's bill to pay the correct amount."
-        />
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <LoadingState message="Loading payment…" />
       </div>
     );
   }
 
-  if (!checkout && lastPaid && lastPaid.bill.sessionId === session?.sessionToken) {
+  if (!session || session.status !== 'ACTIVE') {
     return (
-      <div className="flex flex-col gap-4">
-        <PageHeader title="Payment" subtitle={`Table ${String(tableDisplay)}`} />
-        <EmptyState
-          icon={BadgeCheck}
-          title="Already paid"
-          message={`${lastPaid.bill.billNumber} is settled — duplicate payment is blocked. View your receipt instead.`}
-          actionLabel="View paid receipt"
-          onAction={() => {
-            void navigate(`/customer/receipt${search}`);
-          }}
-        />
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Payment not available" message="Your dining session is not active." />
       </div>
     );
   }
 
-  if (!checkout) {
+  if (billError) {
     return (
-      <div className="flex flex-col gap-4">
-        <PageHeader title="Payment" subtitle={`Table ${String(tableDisplay)}`} />
-        <EmptyState
-          icon={Receipt}
-          title="Nothing to pay"
-          message="There is no final bill waiting for payment."
-          actionLabel="Back to bill"
-          onAction={() => {
-            void navigate(`/customer/bill${search}`);
-          }}
-        />
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Could not load bill</p>
+          <p className="type-caption text-muted mt-1">{billError}</p>
+        </div>
       </div>
     );
   }
 
-  const status = payment?.status ?? "idle";
-  const locked = status === "pending" || status === "successful";
+  if (!bill || !bill.bill) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <EmptyState icon={undefined} title="No bill to pay" message="Your bill is not ready yet." />
+      </div>
+    );
+  }
+
+  if (initializing) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <LoadingState message="Preparing payment…" />
+      </div>
+    );
+  }
+
+  if (initError) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Payment setup failed</p>
+          <p className="type-caption text-muted mt-1">{initError}</p>
+          <Button
+            variant="secondary"
+            className="mt-4"
+            onClick={() => { setInitError(null); setInitStage('idle'); }}
+          >
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!payment) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Payment not initiated" message="Unable to start payment at this time." />
+      </div>
+    );
+  }
+
+  const isPaid = paymentStatus === 'PAID';
+  const isPending = paymentStatus === 'PENDING' || !paymentStatus;
+  const isRejected = paymentStatus === 'REJECTED';
+  const isCancelled = paymentStatus === 'CANCELLED';
+  const isResend = paymentStatus === 'RESEND';
 
   return (
-    <div className="flex flex-col gap-4">
-      <PageHeader title="Payment" subtitle={`Table ${checkout.tableDisplay} · ${checkout.billNumber}`} />
+    <div className="mx-auto max-w-xl px-4 py-6">
+      <PageHeader title="Payment" subtitle="Complete your payment to confirm the order." />
 
-      <Card aria-label="Amount due">
-        <CardContent className="flex flex-col items-center gap-1 pt-5 text-center">
-          <p className="type-caption">Amount to pay</p>
-          <p className="type-price text-4xl" aria-live="polite">
-            {formatINR(checkout.total)}
-          </p>
-          <p className="type-caption">
-            {checkout.orderNumbers.length} order{checkout.orderNumbers.length === 1 ? "" : "s"} · UPI only
-          </p>
-        </CardContent>
-      </Card>
-
-      {(status === "idle" || status === "initiated") && (
-        <Card aria-label="UPI payment">
-          <CardContent className="flex flex-col items-center gap-3 pt-5 text-center">
-            <p className="type-card-title text-lg">Pay with UPI</p>
-            <MockUpiQr seed={checkout.billNumber} />
-            <p className="type-body">
-              Scan the QR using your UPI app · <span className="font-mono font-semibold">cafe@upi</span>
-            </p>
-            <Button
-              variant="primary"
-              size="lg"
-              disabled={locked}
-              onClick={() => {
-                confirmPaidIntent();
-              }}
-              className="w-full"
-            >
-              I have paid
-            </Button>
-            <button
-              type="button"
-              onClick={() => {
-                cancelPayment();
-              }}
-              className="type-body font-semibold text-muted hover:text-foreground"
-            >
-              Cancel payment
-            </button>
-          </CardContent>
-        </Card>
-      )}
-
-      {status === "pending" && (
-        <Card aria-label="Payment pending">
-          <CardContent className="flex flex-col items-center gap-2 pt-6 pb-6 text-center" role="status">
-            <Loader2 className="size-9 animate-spin text-espresso-600" aria-hidden />
-            <p className="type-card-title text-lg">Payment pending</p>
-            <p className="type-body text-muted">
-              Please wait while your payment is being verified. Do not press back or retry — this bill is{" "}
-              <strong>not paid yet</strong>.
-            </p>
-            <Link
-              to={`/customer/bill${search}`}
-              className="type-body mt-1 font-semibold text-espresso-700 hover:underline"
-            >
-              Back to bill (payment stays pending)
-            </Link>
-          </CardContent>
-        </Card>
-      )}
-
-      {status === "failed" && (
-        <Card aria-label="Payment failed">
-          <CardContent className="flex flex-col items-center gap-2 pt-6 pb-6 text-center" role="alert">
-            <span className="flex size-12 items-center justify-center rounded-full bg-error-bg" aria-hidden>
-              <XCircle className="size-6 text-error" />
-            </span>
-            <p className="type-card-title text-lg">Payment failed</p>
-            <p className="type-body text-muted">
-              We couldn&apos;t complete your payment. No money moved — your bill is still unpaid.
-            </p>
-            <div className="mt-1 flex w-full flex-col gap-2">
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => {
-                  retryPayment();
-                  beginPayment();
-                }}
-                className="w-full"
-              >
-                Try again
-              </Button>
-              <Link
-                to={`/customer/bill${search}`}
-                className="type-body py-1 text-center font-semibold text-espresso-700 hover:underline"
-              >
-                Return to bill
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {status === "cancelled" && (
-        <Card aria-label="Payment cancelled">
-          <CardContent className="flex flex-col items-center gap-2 pt-6 pb-6 text-center" role="alert">
-            <p className="type-card-title text-lg">Payment cancelled</p>
-            <p className="type-body text-muted">No payment was completed. Your bill remains unpaid.</p>
-            <div className="mt-1 flex w-full flex-col gap-2">
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => {
-                  retryPayment();
-                  beginPayment();
-                }}
-                className="w-full"
-              >
-                Try again
-              </Button>
-              <Link
-                to={`/customer/bill${search}`}
-                className="type-body py-1 text-center font-semibold text-espresso-700 hover:underline"
-              >
-                Return to bill
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {(status === "initiated" || status === "pending") && (
-        <div className="rounded-2xl border border-dashed border-warning/50 bg-warning-bg/40 p-4">
-          <p className="type-label flex items-center gap-1.5">
-            <FlaskConical className="size-4" aria-hidden />
-            Demo — mock verification
-          </p>
-          <p className="type-caption mt-1">
-            No bank or UPI provider is connected. These buttons simulate what a gateway callback would do.
-          </p>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <Button
-              variant="primary"
-              size="md"
-              disabled={status !== "pending"}
-              onClick={() => {
-                resolvePayment("successful");
-                void navigate(`/customer/receipt${search}`);
-              }}
-              className="w-full"
-            >
-              Simulate success
-            </Button>
-            <Button
-              variant="outline"
-              size="md"
-              disabled={status !== "pending"}
-              onClick={() => {
-                resolvePayment("failed");
-              }}
-              className="w-full"
-            >
-              Simulate failure
-            </Button>
-          </div>
-          {status === "initiated" && (
-            <p className="type-caption mt-2">Press “I have paid” first — verification starts from pending.</p>
-          )}
+      {verifyError && (
+        <div className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Verification issue</p>
+          <p className="type-caption text-muted mt-1">{verifyError}</p>
         </div>
       )}
+
+      {isRejected && (
+        <div className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Payment rejected</p>
+          <p className="type-caption text-muted mt-1">The payment was rejected. Please try again.</p>
+        </div>
+      )}
+
+      {isCancelled && (
+        <div className="mt-4 rounded-2xl border border-destructive/30 bg-destructive/10 p-4 text-center">
+          <p className="type-body font-medium text-destructive">Payment cancelled</p>
+          <p className="type-caption text-muted mt-1">The payment was cancelled. Please try again.</p>
+        </div>
+      )}
+
+      {isResend && (
+        <div className="mt-4 rounded-2xl border border-warning/30 bg-warning/10 p-4 text-center">
+          <p className="type-body font-medium text-warning">Payment needs resend</p>
+          <p className="type-caption text-muted mt-1">Please initiate the payment again.</p>
+        </div>
+      )}
+
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle className="text-base">
+            Bill {bill.bill.billNumber} · {formatINR(bill.total)}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="flex justify-between">
+              <span className="type-body">Amount</span>
+              <span className="type-body font-semibold">{formatINR(payment.amount)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="type-body">Transaction ID</span>
+              <span className="type-caption font-mono text-right max-w-[200px] break-all">
+                {payment.transactionId || '—'}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="type-body">Status</span>
+              <span className="type-body">
+                {isPaid ? 'Paid' : isPending ? 'Pending' : isRejected ? 'Rejected' : isCancelled ? 'Cancelled' : isResend ? 'Resend' : paymentStatus ?? 'Unknown'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 border-t border-dashed pt-3">
+            <p className="type-body font-medium">Pay using UPI</p>
+            <div className="flex flex-col gap-1">
+              <p className="type-caption text-muted">UPI ID (VPA)</p>
+              <p className="type-body font-mono">{payment.upiVpa}</p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <p className="type-caption text-muted">Account</p>
+              <p className="type-body">{payment.upiAccount}</p>
+            </div>
+            <div className="flex flex-col gap-1">
+              <p className="type-caption text-muted">Name</p>
+              <p className="type-body">{payment.upiName}</p>
+            </div>
+            {payment.upiRef && (
+              <div className="flex flex-col gap-1">
+                <p className="type-caption text-muted">Reference</p>
+                <p className="type-body font-mono">{payment.upiRef}</p>
+              </div>
+            )}
+            {payment.upiPa && (
+              <div className="flex flex-col gap-1">
+                <p className="type-caption text-muted">PA</p>
+                <p className="type-body font-mono">{payment.upiPa}</p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {!isPaid && (
+              <Button onClick={handleVerify} disabled={verifying || isRejected || isCancelled}>
+                {verifying ? 'Verifying…' : isRejected || isCancelled ? 'Failed' : 'Confirm payment'}
+              </Button>
+            )}
+            {isPaid && (
+              <Button onClick={() => navigate('/customer/receipt', { replace: true })}>
+                View receipt
+              </Button>
+            )}
+          </div>
+
+          {isPending && (
+            <p className="type-caption text-muted text-center">
+              Complete the UPI transaction, then tap "Confirm payment".
+            </p>
+          )}
+
+          {isPaid && (
+            <p className="type-caption text-muted text-center">
+              Payment successful. Your orders are being prepared.
+            </p>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
