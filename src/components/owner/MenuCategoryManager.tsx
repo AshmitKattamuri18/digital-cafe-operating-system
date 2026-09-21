@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { MenuCategory } from "../../types";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -12,11 +12,12 @@ interface MenuCategoryManagerProps {
   countFor: (categoryId: string) => number;
   onClose: () => void;
   onSave: (input: { id?: string; name: string; description?: string }) => void;
-  onToggle: (id: string) => void;
+  onToggle: (id: string, active: boolean) => void;
+  onDelete: (id: string) => void;
 }
 
-/* Category add/rename/activate. Delete is intentionally absent: reassignment
-   belongs to a backend migration, so risky deletes stay impossible here. */
+/* Category add/rename/activate/deactivate. Delete delegates to backend — if the
+   category still has items the backend may reject the removal. */
 export function MenuCategoryManager({
   open,
   categories,
@@ -24,6 +25,7 @@ export function MenuCategoryManager({
   onClose,
   onSave,
   onToggle,
+  onDelete,
 }: MenuCategoryManagerProps) {
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export function MenuCategoryManager({
                 <button
                   type="button"
                   onClick={() => {
-                    onToggle(c.id);
+                    onToggle(c.id, false);
                   }}
                   aria-label={`${inactive ? "Activate" : "Deactivate"} ${c.name}`}
                   aria-pressed={!inactive}
@@ -96,6 +98,19 @@ export function MenuCategoryManager({
                 >
                   {inactive ? "Activate" : "Deactivate"}
                 </button>
+                {!inactive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDelete(c.id);
+                    }}
+                    aria-label={`Delete ${c.name}`}
+                    title="Delete category"
+                    className="h-8 rounded-lg bg-error-bg px-2 text-[0.8125rem] font-semibold text-error hover:brightness-95"
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </button>
+                )}
               </li>
             );
           })}
