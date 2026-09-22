@@ -8,6 +8,7 @@ const { generateBillNumber } = require('../utils/billNumber');
 const { computeBillTotals } = require('../utils/billing');
 const { TableStatus } = require('../utils/enums');
 const AppError = require('../utils/AppError');
+const Payment = require('../models/Payment');
 
 function billingError(message, statusCode, code) {
   const error = new AppError(message, statusCode);
@@ -15,16 +16,14 @@ function billingError(message, statusCode, code) {
   return error;
 }
 
-function serializeBill(b) {
+async function serializeBill(b, paymentVerifiedAt = null) {
+  const paidAt = paymentVerifiedAt ?? (await Payment.findLiveByBillId(b.id))?.verifiedAt ?? null;
   return {
     id: b.id,
-    sessionId: b.diningSessionId,
     billNumber: b.billNumber,
-    subtotal: Number(b.subtotal),
-    gstAmount: Number(b.gst),
-    total: Number(b.total),
-    isFinal: b.status === 'PAID',
-    createdAt: b.createdAt,
+    status: b.status,
+    generatedAt: b.generatedAt,
+    paidAt,
   };
 }
 
@@ -35,8 +34,9 @@ async function serializeOrderWithItems(o) {
     id: o.id,
     orderNumber: o.orderNumber,
     status: o.status,
+    itemCount: items.length,
     subtotal: Number(o.subtotal),
-    gstAmount: Number(o.gst),
+    gst: Number(o.gst),
     total: Number(o.total),
     items: items.map((i) => ({
       name: i.name,
@@ -64,16 +64,45 @@ async function getSessionOrThrow(sessionToken) {
 async function getRunningBill(sessionToken) {
   const session = await getSessionOrThrow(sessionToken);
 
-  const orders = await Order.listUnbilledBySession(session.id);
-  const totals = computeBillTotals(orders);
+  const existingBill = await Bill.hasFinalizedBill(session.id);
+
+  let billData = null;
+  let orders;
+  let totals;
+
+  if (existingBill) {
+    const billOrders = await Order.listByBillId(existingBill.id);
+    orders = await Promise.all(billOrders.map(serializeOrderWithItems));
+
+    const payment = await Payment.findLiveByBillId(existingBill.id);
+    const paidAt = payment?.verifiedAt ?? null;
+
+    billData = await serializeBill(existingBill, paidAt);
+    totals = computeBillTotals(orders);
+  } else {
+    const unbilled = await Order.listUnbilledBySession(session.id);
+    orders = await Promise.all(unbilled.map(serializeOrderWithItems));
+    totals = computeBillTotals(orders);
+  }
+
+  const table = await Table.findById(session.tableId);
 
   return {
-    sessionId: session.id,
-    bill: null,
-    orders: await Promise.all(
-      orders.map(serializeOrderWithItems)
-    ),
-    runningBill: totals,
+    sessionToken: session.sessionToken,
+    sessionStatus: session.status === 'ACTIVE' ? 'ACTIVE' : 'COMPLETED',
+    table: table ? {
+      id: table.id,
+      tableNumber: table.tableNumber,
+      status: table.status,
+    } : null,
+    orders,
+    orderCount: totals.orderCount,
+    subtotal: totals.subtotal,
+    gst: totals.gstAmount,
+    total: totals.total,
+    bill: billData,
+    finalized: !!existingBill,
+    canFinalize: !existingBill && orders.length > 0,
   };
 }
 
@@ -134,8 +163,10 @@ async function finalizeBill(sessionToken) {
     unbilled.map(serializeOrderWithItems)
   );
 
+  const serializedBill = await serializeBill(bill);
+
   return {
-    bill: serializeBill(bill),
+    bill: serializedBill,
     orders,
   };
 }
@@ -172,8 +203,10 @@ async function getBillById({ restaurantId, billId }) {
     billOrders.map(serializeOrderWithItems)
   );
 
+  const serializedBill = await serializeBill(bill);
+
   return {
-    bill: serializeBill(bill),
+    bill: serializedBill,
     orders,
   };
 }
