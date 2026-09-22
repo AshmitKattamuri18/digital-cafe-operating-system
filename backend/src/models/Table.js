@@ -1,18 +1,18 @@
 const { query } = require('../config/database');
 
 async function findByQrToken(qrToken) {
-  const { rows } = await query('SELECT * FROM tables WHERE qr_token = $1', [qrToken]);
+  const { rows } = await query('SELECT * FROM "Table" WHERE "qrToken" = $1', [qrToken]);
   return rows[0] || null;
 }
 
 async function findById(id) {
-  const { rows } = await query('SELECT * FROM tables WHERE id = $1', [id]);
+  const { rows } = await query('SELECT * FROM "Table" WHERE "id" = $1', [id]);
   return rows[0] || null;
 }
 
 async function listByRestaurant(restaurantId) {
   const { rows } = await query(
-    'SELECT * FROM tables WHERE restaurant_id = $1 ORDER BY table_number',
+    'SELECT * FROM "Table" WHERE "restaurantId" = $1 ORDER BY "tableNumber"',
     [restaurantId]
   );
   return rows;
@@ -20,7 +20,7 @@ async function listByRestaurant(restaurantId) {
 
 async function updateStatus(id, status) {
   const { rows } = await query(
-    'UPDATE tables SET status = $2 WHERE id = $1 RETURNING *',
+    'UPDATE "Table" SET "status" = $2 WHERE "id" = $1 RETURNING *',
     [id, status]
   );
   return rows[0] || null;
@@ -29,7 +29,7 @@ async function updateStatus(id, status) {
 // Used by seeding / QR generation (Phase 3) to create the 20 tables.
 async function create({ restaurantId, tableNumber, qrToken }) {
   const { rows } = await query(
-    `INSERT INTO tables (restaurant_id, table_number, qr_token)
+    `INSERT INTO "Table" ("restaurantId", "tableNumber", "qrToken")
      VALUES ($1, $2, $3) RETURNING *`,
     [restaurantId, tableNumber, qrToken]
   );

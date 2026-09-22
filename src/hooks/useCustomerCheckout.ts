@@ -40,7 +40,7 @@ export interface FinalizeResponse {
   } | null;
 }
 
-/** Shape returned by POST /api/payments/session/:token (initiate) */
+/** Shape returned by POST /api/payment/session/:token (initiate) */
 export interface InitiatePaymentResponse {
   success: boolean;
   message: string;
@@ -55,7 +55,7 @@ export interface InitiatePaymentResponse {
   } | null;
 }
 
-/** Shape returned by POST /api/payments/session/:token/verify */
+/** Shape returned by POST /api/payment/session/:token/verify */
 export interface VerifyPaymentResponse {
   success: boolean;
   message: string;

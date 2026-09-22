@@ -18,13 +18,13 @@ function billingError(message, statusCode, code) {
 function serializeBill(b) {
   return {
     id: b.id,
-    sessionId: b.session_id,
-    billNumber: b.bill_number,
+    sessionId: b.sessionId,
+    billNumber: b.billNumber,
     subtotal: Number(b.subtotal),
-    gstAmount: Number(b.gst_amount),
+    gstAmount: Number(b.gstAmount),
     total: Number(b.total),
-    isFinal: b.is_final,
-    createdAt: b.created_at,
+    isFinal: b.isFinal,
+    createdAt: b.createdAt,
   };
 }
 
@@ -33,15 +33,15 @@ async function serializeOrderWithItems(o) {
 
   return {
     id: o.id,
-    orderNumber: o.order_number,
+    orderNumber: o.orderNumber,
     status: o.status,
     subtotal: Number(o.subtotal),
-    gstAmount: Number(o.gst_amount),
+    gstAmount: Number(o.gstAmount),
     total: Number(o.total),
     items: items.map((i) => ({
       name: i.name,
       quantity: i.quantity,
-      unitPrice: Number(i.unit_price),
+      unitPrice: Number(i.unitPrice),
     })),
   };
 }
@@ -153,10 +153,10 @@ async function getBillById({ restaurantId, billId }) {
   // bills does not have restaurant_id.
   // Verify ownership through dining_sessions.
   const session = await DiningSession.findById(
-    bill.session_id
+    bill.sessionId
   );
 
-  if (!session || session.restaurant_id !== restaurantId) {
+  if (!session || session.restaurantId !== restaurantId) {
     throw billingError(
       'Bill not found',
       404,

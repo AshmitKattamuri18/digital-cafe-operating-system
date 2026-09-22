@@ -13,6 +13,7 @@ async function createExpense(req, res) {
     ...req.body,
   });
   emitToOwner(SOCKET_EVENTS.EXPENSE_CREATED, { expense });
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
   return successResponse(res, { expense }, 201);
 }
 
@@ -41,6 +42,7 @@ async function updateExpense(req, res) {
     data: req.body,
   });
   emitToOwner(SOCKET_EVENTS.EXPENSE_UPDATED, { expense });
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
   return successResponse(res, { expense });
 }
 
@@ -50,6 +52,7 @@ async function deleteExpense(req, res) {
     expenseId: req.params.id,
   });
   emitToOwner(SOCKET_EVENTS.EXPENSE_DELETED, { expenseId: req.params.id });
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
   return successResponse(res, { message: 'Expense deleted.' });
 }
 

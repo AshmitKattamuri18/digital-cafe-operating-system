@@ -25,14 +25,14 @@ async function createWithItems({
     await client.query('BEGIN');
 
     const { rows } = await client.query(
-      `INSERT INTO orders (
-        session_id,
-        order_number,
-        status,
-        subtotal,
-        gst_amount,
-        total,
-        special_notes
+      `INSERT INTO "Order" (
+        "diningSessionId",
+        "orderNumber",
+        "status",
+        "subtotal",
+        "gstAmount",
+        "total",
+        "specialNotes"
       )
       VALUES ($1, $2, $3, $4, $5, $6, $7)
       RETURNING *`,
@@ -71,7 +71,7 @@ async function createWithItems({
 
 async function findById(id) {
   const { rows } = await query(
-    'SELECT * FROM orders WHERE id = $1',
+    'SELECT * FROM "Order" WHERE "id" = $1',
     [id]
   );
 
@@ -81,9 +81,9 @@ async function findById(id) {
 async function listBySession(sessionId) {
   const { rows } = await query(
     `SELECT *
-     FROM orders
-     WHERE session_id = $1
-     ORDER BY created_at`,
+     FROM "Order"
+     WHERE "diningSessionId" = $1
+     ORDER BY "createdAt"`,
     [sessionId]
   );
 
@@ -99,11 +99,11 @@ async function listBySession(sessionId) {
 async function listUnbilledBySession(sessionId) {
   const { rows } = await query(
     `SELECT *
-     FROM orders
-     WHERE session_id = $1
-       AND bill_id IS NULL
-       AND status <> $2
-     ORDER BY created_at`,
+     FROM "Order"
+     WHERE "diningSessionId" = $1
+       AND "billId" IS NULL
+       AND "status" <> $2
+     ORDER BY "createdAt"`,
     [sessionId, OrderStatus.CANCELLED]
   );
 
@@ -117,10 +117,10 @@ async function attachToBill(orderIds, billId) {
   }
 
   const { rows } = await query(
-    `UPDATE orders
-     SET bill_id = $1
-     WHERE id = ANY($2::uuid[])
-       AND bill_id IS NULL
+    `UPDATE "Order"
+     SET "billId" = $1
+     WHERE "id" = ANY($2::uuid[])
+       AND "billId" IS NULL
      RETURNING *`,
     [billId, orderIds]
   );
@@ -132,9 +132,9 @@ async function attachToBill(orderIds, billId) {
 async function listByBillId(billId) {
   const { rows } = await query(
     `SELECT *
-     FROM orders
-     WHERE bill_id = $1
-     ORDER BY created_at`,
+     FROM "Order"
+     WHERE "billId" = $1
+     ORDER BY "createdAt"`,
     [billId]
   );
 
@@ -145,9 +145,9 @@ async function listByBillId(billId) {
 // (and by Person 2's kitchen actions).
 async function updateStatus(id, status) {
   const { rows } = await query(
-    `UPDATE orders
-     SET status = $2
-     WHERE id = $1
+    `UPDATE "Order"
+     SET "status" = $2
+     WHERE "id" = $1
      RETURNING *`,
     [id, status]
   );

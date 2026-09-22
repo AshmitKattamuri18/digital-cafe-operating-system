@@ -8,12 +8,12 @@ async function create({
   transactionId = null,
 }) {
   const { rows } = await query(
-    `INSERT INTO payments (
-      bill_id,
-      method,
-      status,
-      amount,
-      transaction_id
+    `INSERT INTO "Payment" (
+      "billId",
+      "method",
+      "status",
+      "amount",
+      "transactionId"
     )
     VALUES ($1, $2, $3, $4, $5)
     RETURNING *`,
@@ -32,8 +32,8 @@ async function create({
 async function findById(id) {
   const { rows } = await query(
     `SELECT *
-     FROM payments
-     WHERE id = $1`,
+     FROM "Payment"
+     WHERE "id" = $1`,
     [id]
   );
 
@@ -43,9 +43,9 @@ async function findById(id) {
 async function findByBillId(billId) {
   const { rows } = await query(
     `SELECT *
-     FROM payments
-     WHERE bill_id = $1
-     ORDER BY created_at DESC`,
+     FROM "Payment"
+     WHERE "billId" = $1
+     ORDER BY "createdAt" DESC`,
     [billId]
   );
 
@@ -55,10 +55,10 @@ async function findByBillId(billId) {
 async function findLiveByBillId(billId) {
   const { rows } = await query(
     `SELECT *
-     FROM payments
-     WHERE bill_id = $1
-       AND status IN ('INITIATED', 'PENDING', 'SUCCESSFUL')
-     ORDER BY created_at DESC
+     FROM "Payment"
+     WHERE "billId" = $1
+       AND "status" IN ('INITIATED', 'PENDING', 'SUCCESSFUL')
+     ORDER BY "createdAt" DESC
      LIMIT 1`,
     [billId]
   );
@@ -69,10 +69,10 @@ async function findLiveByBillId(billId) {
 async function findPendingByBillId(billId) {
   const { rows } = await query(
     `SELECT *
-     FROM payments
-     WHERE bill_id = $1
-       AND status = 'PENDING'
-     ORDER BY created_at DESC
+     FROM "Payment"
+     WHERE "billId" = $1
+       AND "status" = 'PENDING'
+     ORDER BY "createdAt" DESC
      LIMIT 1`,
     [billId]
   );
@@ -86,17 +86,17 @@ async function updateStatus(
   transactionId = null
 ) {
   const { rows } = await query(
-    `UPDATE payments
+    `UPDATE "Payment"
      SET
-       status = $2::payment_status,
-       transaction_id = COALESCE($3::varchar, transaction_id),
-       verified_at =
+       "status" = $2::payment_status,
+       "transactionId" = COALESCE($3::text, "transactionId"),
+       "verifiedAt" =
          CASE
            WHEN $2::payment_status = 'SUCCESSFUL'::payment_status
            THEN NOW()
-           ELSE verified_at
+           ELSE "verifiedAt"
          END
-     WHERE id = $1
+     WHERE "id" = $1
      RETURNING *`,
     [id, status, transactionId]
   );

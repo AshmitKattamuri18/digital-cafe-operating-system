@@ -221,6 +221,20 @@ export function useKitchenOrders(): UseKitchenOrdersReturn {
     };
   }, [socket, connected, on, off]);
 
+  // Realtime: order:new — refetch when a new order arrives.
+  React.useEffect(() => {
+    if (!socket || !connected) return;
+
+    const handleNewOrder = () => {
+      fetch();
+    };
+
+    on(SOCKET_EVENTS.NEW_ORDER, handleNewOrder);
+    return () => {
+      off(SOCKET_EVENTS.NEW_ORDER, handleNewOrder);
+    };
+  }, [socket, connected, on, off, fetch]);
+
   const updateStatus = React.useCallback(
     async (orderId: string, newStatus: OrderStatus) => {
       const updated = await patchStatus(orderId, newStatus);

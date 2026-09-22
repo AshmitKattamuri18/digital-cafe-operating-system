@@ -9,8 +9,14 @@ async function createMany(orderId, items, client = null) {
 
   for (const item of items) {
     const { rows } = await runner.query(
-      `INSERT INTO order_items (order_id, menu_item_id, quantity, unit_price, special_request)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      `INSERT INTO "OrderItem" (
+        "orderId",
+        "menuItemId",
+        "quantity",
+        "unitPrice",
+        "specialRequest"
+      )
+      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
       [orderId, item.menuItemId, item.quantity, item.unitPrice, item.specialRequest || null]
     );
     inserted.push(rows[0]);
@@ -20,10 +26,10 @@ async function createMany(orderId, items, client = null) {
 
 async function listByOrder(orderId) {
   const { rows } = await query(
-    `SELECT oi.*, mi.name, mi.image_url
-     FROM order_items oi
-     JOIN menu_items mi ON mi.id = oi.menu_item_id
-     WHERE oi.order_id = $1`,
+    `SELECT oi.*, mi."name", mi."imageUrl"
+     FROM "OrderItem" oi
+     JOIN "MenuItem" mi ON mi."id" = oi."menuItemId"
+     WHERE oi."orderId" = $1`,
     [orderId]
   );
   return rows;

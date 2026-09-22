@@ -1,10 +1,12 @@
 const paymentService = require('../services/payment.service');
 const { successResponse } = require('../utils/ApiResponse');
+const { emitToOwner } = require('../sockets/emitters');
+const { SOCKET_EVENTS } = require('../sockets/events');
 
 // Customer: initiate payment
 async function initiatePayment(req, res) {
   const result = await paymentService.initiatePayment({
-    sessionId: req.params.sessionId,
+    sessionToken: req.params.sessionToken,
     method: req.body.method,
   });
 
@@ -23,10 +25,12 @@ async function initiatePayment(req, res) {
 // Customer: verify payment
 async function verifyPayment(req, res) {
   const result = await paymentService.verifyPayment({
-    sessionId: req.params.sessionId,
+    sessionToken: req.params.sessionToken,
     paymentId: req.body.paymentId,
     transactionId: req.body.transactionId,
   });
+
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
@@ -44,9 +48,11 @@ async function verifyPayment(req, res) {
 // Customer: cancel payment
 async function cancelPayment(req, res) {
   const result = await paymentService.cancelPayment({
-    sessionId: req.params.sessionId,
+    sessionToken: req.params.sessionToken,
     paymentId: req.params.paymentId,
   });
+
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
@@ -63,9 +69,11 @@ async function cancelPayment(req, res) {
 // Customer: fail payment
 async function failPayment(req, res) {
   const result = await paymentService.failPayment({
-    sessionId: req.params.sessionId,
+    sessionToken: req.params.sessionToken,
     paymentId: req.params.paymentId,
   });
+
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
@@ -118,6 +126,22 @@ async function getPayment(req, res) {
   );
 }
 
+// Customer: get payment status by session token
+async function getPaymentStatusBySession(req, res) {
+  const result = await paymentService.getPaymentStatusBySession(
+    req.params.sessionToken
+  );
+
+  return successResponse(
+    res,
+    {
+      message: 'Payment status',
+      ...result,
+    },
+    200
+  );
+}
+
 module.exports = {
   initiatePayment,
   verifyPayment,
@@ -125,4 +149,5 @@ module.exports = {
   failPayment,
   getPaymentByBill,
   getPayment,
+  getPaymentStatusBySession,
 };

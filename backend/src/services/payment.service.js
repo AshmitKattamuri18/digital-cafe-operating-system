@@ -6,13 +6,64 @@ const { upiVpa, upiPayeeName } = require('../config/env');
 const { generateUpiQrCode } = require('../utils/upi');
 const AppError = require('../utils/AppError');
 
+const PAYMENT_STATUS = {
+  NO_PAYMENT: 'NO_PAYMENT',
+  PENDING_PAYMENT: 'PENDING_PAYMENT',
+  PAID: 'PAID',
+  CANCELLED: 'CANCELLED',
+  FAILED: 'FAILED',
+};
+
+function toSafeStatus(status) {
+  switch (status) {
+    case 'INITIATED':
+    case 'PENDING':
+      return PAYMENT_STATUS.PENDING_PAYMENT;
+    case 'SUCCESSFUL':
+      return PAYMENT_STATUS.PAID;
+    case 'CANCELLED':
+      return PAYMENT_STATUS.CANCELLED;
+    case 'FAILED':
+      return PAYMENT_STATUS.FAILED;
+    default:
+      return status;
+  }
+}
+
 function paymentError(message, statusCode, code) {
   const error = new AppError(message, statusCode);
   error.code = code;
   return error;
 }
 
-async function getBillForSession(sessionId) {
+async function getBillForSession(sessionToken) {
+  const session = await DiningSession.findBySessionToken(sessionToken);
+
+  if (!session) {
+    throw paymentError(
+      'Dining session not found',
+      404,
+      'SESSION_NOT_FOUND'
+    );
+  }
+
+  const bill = await Bill.hasFinalizedBill(session.id);
+
+  if (!bill) {
+    throw paymentError(
+      'Finalized bill not found for this session',
+      404,
+      'BILL_NOT_FOUND'
+    );
+  }
+
+  return {
+    session,
+    bill,
+  };
+}
+
+async function getBillForSessionById(sessionId) {
   const session = await DiningSession.findById(sessionId);
 
   if (!session) {
@@ -23,9 +74,7 @@ async function getBillForSession(sessionId) {
     );
   }
 
-  const bills = await Bill.listBySession(sessionId);
-
-  const bill = bills.find((item) => item.is_final === true);
+  const bill = await Bill.hasFinalizedBill(sessionId);
 
   if (!bill) {
     throw paymentError(
@@ -42,10 +91,10 @@ async function getBillForSession(sessionId) {
 }
 
 async function initiatePayment({
-  sessionId,
+  sessionToken,
   method = 'UPI',
 }) {
-  const { session, bill } = await getBillForSession(sessionId);
+  const { session, bill } = await getBillForSession(sessionToken);
 
   const existingPayment = await Payment.findLiveByBillId(bill.id);
 
@@ -116,11 +165,11 @@ async function initiatePayment({
 }
 
 async function verifyPayment({
-  sessionId,
+  sessionToken,
   paymentId,
   transactionId = null,
 }) {
-  const { bill } = await getBillForSession(sessionId);
+  const { bill } = await getBillForSession(sessionToken);
 
   const payment = await Payment.findById(paymentId);
 
@@ -132,7 +181,7 @@ async function verifyPayment({
     );
   }
 
-  if (payment.bill_id !== bill.id) {
+  if (payment.billId !== bill.id) {
     throw paymentError(
       'Payment does not belong to this session',
       403,
@@ -165,14 +214,14 @@ async function verifyPayment({
     await client.query('BEGIN');
 
     const updatedPaymentResult = await client.query(
-      `UPDATE payments
+      `UPDATE "Payment"
        SET
-         status = 'SUCCESSFUL',
-         transaction_id = COALESCE($2, transaction_id),
-         verified_at = NOW()
-       WHERE id = $1
-         AND bill_id = $3
-         AND status IN ('PENDING', 'INITIATED')
+         "status" = 'SUCCESSFUL',
+         "transactionId" = COALESCE($2, "transactionId"),
+         "verifiedAt" = NOW()
+       WHERE "id" = $1
+         AND "billId" = $3
+         AND "status" IN ('PENDING', 'INITIATED')
        RETURNING *`,
       [paymentId, transactionId, bill.id]
     );
@@ -202,14 +251,14 @@ async function verifyPayment({
 
     const tableId = await getTableIdFromSession(
       client,
-      bill.session_id
+      bill.sessionId
     );
 
     if (tableId) {
       await client.query(
-        `UPDATE tables
-         SET status = 'AVAILABLE'
-         WHERE id = $1`,
+        `UPDATE "Table"
+         SET "status" = 'AVAILABLE'
+         WHERE "id" = $1`,
         [tableId]
       );
     }
@@ -236,20 +285,20 @@ async function verifyPayment({
 
 async function getTableIdFromSession(client, sessionId) {
   const result = await client.query(
-    `SELECT table_id
-     FROM dining_sessions
-     WHERE id = $1`,
+    `SELECT "tableId"
+     FROM "DiningSession"
+     WHERE "id" = $1`,
     [sessionId]
   );
 
-  return result.rows[0]?.table_id || null;
+  return result.rows[0]?.tableId || null;
 }
 
 async function cancelPayment({
-  sessionId,
+  sessionToken,
   paymentId,
 }) {
-  const { bill } = await getBillForSession(sessionId);
+  const { bill } = await getBillForSession(sessionToken);
 
   const payment = await Payment.findById(paymentId);
 
@@ -261,7 +310,7 @@ async function cancelPayment({
     );
   }
 
-  if (payment.bill_id !== bill.id) {
+  if (payment.billId !== bill.id) {
     throw paymentError(
       'Payment does not belong to this session',
       403,
@@ -307,10 +356,10 @@ async function cancelPayment({
 }
 
 async function failPayment({
-  sessionId,
+  sessionToken,
   paymentId,
 }) {
-  const { bill } = await getBillForSession(sessionId);
+  const { bill } = await getBillForSession(sessionToken);
 
   const payment = await Payment.findById(paymentId);
 
@@ -322,7 +371,7 @@ async function failPayment({
     );
   }
 
-  if (payment.bill_id !== bill.id) {
+  if (payment.billId !== bill.id) {
     throw paymentError(
       'Payment does not belong to this session',
       403,
@@ -447,6 +496,41 @@ async function getPaymentsByBillForRestaurant({
   };
 }
 
+async function getPaymentStatusBySession(sessionToken) {
+  const session = await DiningSession.findBySessionToken(sessionToken);
+
+  if (!session) {
+    throw paymentError('Dining session not found', 404, 'SESSION_NOT_FOUND');
+  }
+
+  const bill = await Bill.hasFinalizedBill(session.id);
+
+  if (!bill) {
+    return {
+      paymentStatus: PAYMENT_STATUS.NO_PAYMENT,
+      paymentId: null,
+      transactionId: null,
+    };
+  }
+
+  const payments = await Payment.findByBillId(bill.id);
+  const payment = payments[0];
+
+  if (!payment) {
+    return {
+      paymentStatus: PAYMENT_STATUS.NO_PAYMENT,
+      paymentId: null,
+      transactionId: null,
+    };
+  }
+
+  return {
+    paymentStatus: toSafeStatus(payment.status),
+    paymentId: payment.id,
+    transactionId: payment.transactionId,
+  };
+}
+
 module.exports = {
   initiatePayment,
   verifyPayment,
@@ -454,4 +538,5 @@ module.exports = {
   failPayment,
   getPaymentByIdForRestaurant,
   getPaymentsByBillForRestaurant,
+  getPaymentStatusBySession,
 };

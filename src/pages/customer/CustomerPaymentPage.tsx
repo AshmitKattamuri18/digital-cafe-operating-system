@@ -82,8 +82,8 @@ export function CustomerPaymentPage() {
         const refresh = async () => {
           try {
             const res = await get<PaymentStatusResponse>(
-              `/api/payments/status/${encodeURIComponent(token)}`
-            );
+                `/api/payment/session/${encodeURIComponent(token)}/status`
+              );
             if (res.success) {
               setPaymentStatus(res.paymentStatus);
               if (res.paymentId) paymentIdRef.current = res.paymentId;
@@ -153,9 +153,9 @@ export function CustomerPaymentPage() {
     setInitializing(true);
     try {
       const res = await post<{ success: boolean; message: string; payment: PaymentInfo }>(
-        '/api/payments/session/' + encodeURIComponent(curToken),
-        {}
-      );
+          '/api/payment/session/' + encodeURIComponent(curToken),
+          {}
+        );
 
       if (res.success && res.payment) {
         setPayment(res.payment);
@@ -191,7 +191,7 @@ export function CustomerPaymentPage() {
     }
     try {
       const res = await post<PaymentStatusResponse>(
-        '/api/payments/session/' + encodeURIComponent(token) + '/verify',
+        '/api/payment/session/' + encodeURIComponent(token) + '/verify',
         {
           transactionId: payment.transactionId,
         }
@@ -210,8 +210,8 @@ export function CustomerPaymentPage() {
         setVerifyError(res.message ?? 'Payment verification failed.');
         try {
           const statusRes = await get<PaymentStatusResponse>(
-            `/api/payments/status/${encodeURIComponent(token)}`
-          );
+              `/api/payment/session/${encodeURIComponent(token)}/status`
+            );
           if (statusRes.success) {
             setPaymentStatus(statusRes.paymentStatus);
           }

@@ -97,14 +97,14 @@ export function CustomerReceiptPage() {
             paymentStatus: string;
             paymentId?: string;
             transactionId?: string;
-          }>(`/api/payments/status/${encodeURIComponent(session.sessionToken)}`);
+          }>(`/api/payment/session/${encodeURIComponent(session.sessionToken)}/status`);
           if (paymentRes.success) {
             paymentStatus = paymentRes.paymentStatus;
             paymentId = paymentRes.paymentId ?? null;
             transactionId = paymentRes.transactionId ?? null;
           }
         } catch {
-          paymentStatus = 'UNKNOWN';
+          // Status unavailable — leave paymentStatus untouched.
         }
 
         const orders: ReceiptData['orders'] = runningBill.orders.map((o) => ({

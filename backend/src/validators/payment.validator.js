@@ -1,9 +1,5 @@
 const { z } = require('zod');
 
-const sessionIdParam = z.object({
-  sessionId: z.string().uuid('Invalid session id'),
-});
-
 const paymentIdParam = z.object({
   paymentId: z.string().uuid('Invalid payment id'),
 });
@@ -27,7 +23,7 @@ const initiateBodySchema = z
       .optional()
       .default('UPI'),
   })
-  .strict();
+  .passthrough();
 
 const verifyBodySchema = z
   .object({
@@ -44,11 +40,15 @@ const cancelBodySchema = z.object({}).strict();
 
 const failBodySchema = z.object({}).strict();
 
+const sessionTokenParam = z.object({
+  sessionToken: z.string().min(1, 'sessionToken is required').max(128, 'sessionToken too long'),
+});
+
 module.exports = {
-  sessionIdParam,
   paymentIdParam,
   paymentRouteIdParam,
   billIdParam,
+  sessionTokenParam,
   paymentIdBody,
   initiateBodySchema,
   verifyBodySchema,

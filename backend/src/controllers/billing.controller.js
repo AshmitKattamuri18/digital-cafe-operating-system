@@ -2,6 +2,8 @@
 
 const billingService = require('../services/billing.service');
 const { successResponse } = require('../utils/apiResponse');
+const { emitToOwner } = require('../sockets/emitters');
+const { SOCKET_EVENTS } = require('../sockets/events');
 
 // Customer: running bill
 async function getRunningBill(req, res) {
@@ -24,6 +26,8 @@ async function finalizeBill(req, res) {
   const bill = await billingService.finalizeBill(
     req.params.sessionId
   );
+
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
