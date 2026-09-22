@@ -8,7 +8,7 @@ const { SOCKET_EVENTS } = require('../sockets/events');
 // Customer: running bill
 async function getRunningBill(req, res) {
   const bill = await billingService.getRunningBill(
-    req.params.sessionId
+    req.params.sessionToken
   );
 
   return successResponse(
@@ -24,7 +24,7 @@ async function getRunningBill(req, res) {
 // Customer: finalize bill
 async function finalizeBill(req, res) {
   const bill = await billingService.finalizeBill(
-    req.params.sessionId
+    req.params.sessionToken
   );
 
   emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});

@@ -1,6 +1,6 @@
 // Billing routes — mounted at /api/billing by routes/index.js.
 //
-// Customer billing endpoints use the dining session UUID.
+// Customer billing endpoints use the customer's sessionToken (UUID).
 // Staff endpoints reuse JWT authentication + role authorization.
 
 const { Router } = require('express');
@@ -13,7 +13,7 @@ const validate = require('../middleware/validate');
 const { z } = require('zod');
 
 const {
-  sessionIdParam,
+  sessionTokenParam,
   finalizeBodySchema,
 } = require('../validators/billing.validator');
 
@@ -23,16 +23,16 @@ const router = Router();
 
 // Customer: running bill
 router.get(
-  '/session/:sessionId',
-  validate({ params: sessionIdParam }),
+  '/session/:sessionToken',
+  validate({ params: sessionTokenParam }),
   asyncHandler(billingController.getRunningBill)
 );
 
 // Customer: finalize bill
 router.post(
-  '/session/:sessionId/finalize',
+  '/session/:sessionToken/finalize',
   validate({
-    params: sessionIdParam,
+    params: sessionTokenParam,
     body: finalizeBodySchema,
   }),
   asyncHandler(billingController.finalizeBill)

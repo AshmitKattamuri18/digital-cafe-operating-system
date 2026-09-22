@@ -30,7 +30,7 @@ async function createWithItems({
         "orderNumber",
         "status",
         "subtotal",
-        "gstAmount",
+        "gst",
         "total",
         "specialNotes"
       )
@@ -94,48 +94,69 @@ async function listBySession(sessionId) {
 //
 // An order is billable when:
 //   1. It belongs to the requested dining session.
-//   2. It has not already been attached to a bill.
-//   3. It has not been cancelled.
+//   2. Its session does not have a bill yet.
 async function listUnbilledBySession(sessionId) {
   const { rows } = await query(
     `SELECT *
      FROM "Order"
      WHERE "diningSessionId" = $1
-       AND "billId" IS NULL
-       AND "status" <> $2
+       AND NOT EXISTS (
+         SELECT 1 FROM "Bill" WHERE "Bill"."diningSessionId" = $1
+       )
      ORDER BY "createdAt"`,
-    [sessionId, OrderStatus.CANCELLED]
+    [sessionId]
   );
 
   return rows;
 }
 
 // Phase 9 — Attach a group of orders to a bill.
+// Since the Order table has no billId column, attachment is implicit:
+// the bill's diningSessionId links it to orders in the same session.
+// This function verifies the orders exist and returns them.
 async function attachToBill(orderIds, billId) {
   if (!orderIds || orderIds.length === 0) {
     return [];
   }
 
+  // Verify the bill exists to get its diningSessionId.
+  const { rows: billRows } = await query(
+    'SELECT "diningSessionId" FROM "Bill" WHERE "id" = $1',
+    [billId]
+  );
+  if (billRows.length === 0) {
+    return [];
+  }
+
+  // Return the orders that belong to this bill's session.
   const { rows } = await query(
-    `UPDATE "Order"
-     SET "billId" = $1
-     WHERE "id" = ANY($2::uuid[])
-       AND "billId" IS NULL
-     RETURNING *`,
-    [billId, orderIds]
+    `SELECT *
+     FROM "Order"
+     WHERE "diningSessionId" = $1
+       AND "id" = ANY($2::uuid[])
+     ORDER BY "createdAt"`,
+    [billRows[0].diningSessionId, orderIds]
   );
 
   return rows;
 }
 
 // Phase 9 — Get all orders attached to a bill.
+// Looks up the bill's diningSessionId and returns all orders in that session.
 async function listByBillId(billId) {
+  const { rows: billRows } = await query(
+    'SELECT "diningSessionId" FROM "Bill" WHERE "id" = $1',
+    [billId]
+  );
+  if (billRows.length === 0) return [];
+
+  const diningSessionId = billRows[0].diningSessionId;
   const { rows } = await query(
     `SELECT *
      FROM "Order"
-     WHERE "billId" = $1
+     WHERE "diningSessionId" = $1
      ORDER BY "createdAt"`,
-    [billId]
+    [diningSessionId]
   );
 
   return rows;

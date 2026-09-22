@@ -26,7 +26,7 @@ async function createMany(orderId, items, client = null) {
 
 async function listByOrder(orderId) {
   const { rows } = await query(
-    `SELECT oi.*, mi."name", mi."imageUrl"
+    `SELECT oi.*, mi."name", mi."image"
      FROM "OrderItem" oi
      JOIN "MenuItem" mi ON mi."id" = oi."menuItemId"
      WHERE oi."orderId" = $1`,

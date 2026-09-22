@@ -18,12 +18,12 @@ function billingError(message, statusCode, code) {
 function serializeBill(b) {
   return {
     id: b.id,
-    sessionId: b.sessionId,
+    sessionId: b.diningSessionId,
     billNumber: b.billNumber,
     subtotal: Number(b.subtotal),
-    gstAmount: Number(b.gstAmount),
+    gstAmount: Number(b.gst),
     total: Number(b.total),
-    isFinal: b.isFinal,
+    isFinal: b.status === 'PAID',
     createdAt: b.createdAt,
   };
 }
@@ -36,7 +36,7 @@ async function serializeOrderWithItems(o) {
     orderNumber: o.orderNumber,
     status: o.status,
     subtotal: Number(o.subtotal),
-    gstAmount: Number(o.gstAmount),
+    gstAmount: Number(o.gst),
     total: Number(o.total),
     items: items.map((i) => ({
       name: i.name,
@@ -46,8 +46,8 @@ async function serializeOrderWithItems(o) {
   };
 }
 
-async function getSessionOrThrow(sessionId) {
-  const session = await DiningSession.findById(sessionId);
+async function getSessionOrThrow(sessionToken) {
+  const session = await DiningSession.findBySessionToken(sessionToken);
 
   if (!session) {
     throw billingError(
@@ -61,14 +61,14 @@ async function getSessionOrThrow(sessionId) {
 }
 
 // Customer: get currently unbilled orders and running totals.
-async function getRunningBill(sessionId) {
-  await getSessionOrThrow(sessionId);
+async function getRunningBill(sessionToken) {
+  const session = await getSessionOrThrow(sessionToken);
 
-  const orders = await Order.listUnbilledBySession(sessionId);
+  const orders = await Order.listUnbilledBySession(session.id);
   const totals = computeBillTotals(orders);
 
   return {
-    sessionId,
+    sessionId: session.id,
     bill: null,
     orders: await Promise.all(
       orders.map(serializeOrderWithItems)
@@ -79,10 +79,10 @@ async function getRunningBill(sessionId) {
 
 // Customer: finalize all currently unbilled,
 // non-cancelled orders into one bill.
-async function finalizeBill(sessionId) {
-  const session = await getSessionOrThrow(sessionId);
+async function finalizeBill(sessionToken) {
+  const session = await getSessionOrThrow(sessionToken);
 
-  const unbilled = await Order.listUnbilledBySession(sessionId);
+  const unbilled = await Order.listUnbilledBySession(session.id);
 
   if (unbilled.length === 0) {
     throw billingError(
@@ -102,7 +102,9 @@ async function finalizeBill(sessionId) {
 
     try {
       bill = await Bill.create({
-        sessionId,
+        sessionId: session.id,
+        restaurantId: session.restaurantId,
+        tableId: session.tableId,
         billNumber: generateBillNumber(),
         subtotal: totals.subtotal,
         gstAmount: totals.gstAmount,
@@ -124,7 +126,7 @@ async function finalizeBill(sessionId) {
   );
 
   await Table.updateStatus(
-    session.table_id,
+    session.tableId,
     TableStatus.PAYMENT_PENDING
   );
 
@@ -153,7 +155,7 @@ async function getBillById({ restaurantId, billId }) {
   // bills does not have restaurant_id.
   // Verify ownership through dining_sessions.
   const session = await DiningSession.findById(
-    bill.sessionId
+    bill.diningSessionId
   );
 
   if (!session || session.restaurantId !== restaurantId) {

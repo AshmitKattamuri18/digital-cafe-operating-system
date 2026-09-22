@@ -1,11 +1,18 @@
 const { query } = require('../config/database');
 
-async function create({ sessionId, billNumber, subtotal, gstAmount, total, isFinal }) {
+const { randomUUID } = require('node:crypto');
+
+async function create({ sessionId, restaurantId, tableId, billNumber, subtotal, gstAmount, total, isFinal }) {
   const status = isFinal ? 'PAID' : 'UNPAID';
+  const id = randomUUID();
+  const now = new Date().toISOString();
   const { rows } = await query(
-    `INSERT INTO "Bill" ("diningSessionId", "billNumber", "subtotal", "gst", "total", "status", "generatedAt")
-     VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING *`,
-    [sessionId, billNumber, subtotal, gstAmount, total, status]
+    `INSERT INTO "Bill" (
+      "id", "restaurantId", "tableId", "diningSessionId", "billNumber", "subtotal", "gst", "total", "status", "generatedAt", "createdAt", "updatedAt"
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+    RETURNING *`,
+    [id, restaurantId, tableId, sessionId, billNumber, subtotal, gstAmount, total, status, now, now, now]
   );
   return rows[0];
 }
