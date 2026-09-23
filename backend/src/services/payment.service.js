@@ -5,6 +5,7 @@ const { getClient } = require('../config/database');
 const { upiVpa, upiPayeeName } = require('../config/env');
 const { generateUpiQrCode } = require('../utils/upi');
 const AppError = require('../utils/AppError');
+const sessionService = require('./session.service');
 
 const PAYMENT_STATUS = {
   NO_PAYMENT: 'NO_PAYMENT',
@@ -262,6 +263,13 @@ async function verifyPayment({
         [tableId]
       );
     }
+
+    // Close the dining session in the same transaction.
+    // closeSession() now accepts an optional client param; when passed,
+    // it skips its own BEGIN/COMMIT/ROLLBACK/release and participates
+    // in the caller's transaction. This ensures payment + table release
+    // + session close are all atomic.
+    await sessionService.closeSession(bill.sessionId, client);
 
     await client.query('COMMIT');
 

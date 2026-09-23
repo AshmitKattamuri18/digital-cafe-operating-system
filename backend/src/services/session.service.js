@@ -110,13 +110,14 @@ async function getById(sessionId) {
   return buildSessionResponse(session);
 }
 
-async function closeSession(sessionId) {
-  const client = await getClient();
+async function closeSession(sessionId, client = null) {
+  const ownClient = client === null;
+  const db = ownClient ? await getClient() : client;
 
   try {
-    await client.query('BEGIN');
+    if (ownClient) await db.query('BEGIN');
 
-    const sessionResult = await client.query(
+    const sessionResult = await db.query(
       `SELECT *
        FROM dining_sessions
        WHERE id = $1
@@ -137,7 +138,7 @@ async function closeSession(sessionId) {
     // Idempotent: an already closed session is already in
     // the desired final state.
     if (!session.is_active) {
-      await client.query('COMMIT');
+      if (ownClient) await db.query('COMMIT');
 
       return {
         session: serializeSession(session),
@@ -145,7 +146,7 @@ async function closeSession(sessionId) {
       };
     }
 
-    const unbilledResult = await client.query(
+    const unbilledResult = await db.query(
       `SELECT id, order_number, status
        FROM orders
        WHERE session_id = $1
@@ -162,7 +163,7 @@ async function closeSession(sessionId) {
       );
     }
 
-    const billsResult = await client.query(
+    const billsResult = await db.query(
       `SELECT *
        FROM bills
        WHERE session_id = $1
@@ -180,7 +181,7 @@ async function closeSession(sessionId) {
     }
 
     for (const bill of billsResult.rows) {
-      const paymentResult = await client.query(
+      const paymentResult = await db.query(
         `SELECT id, status, amount, transaction_id
          FROM payments
          WHERE bill_id = $1
@@ -201,7 +202,7 @@ async function closeSession(sessionId) {
 
     const closedAt = new Date();
 
-    const closedSessionResult = await client.query(
+    const closedSessionResult = await db.query(
       `UPDATE dining_sessions
        SET is_active = false,
            closed_at = $2
@@ -212,29 +213,31 @@ async function closeSession(sessionId) {
 
     const closedSession = closedSessionResult.rows[0];
 
-    await client.query(
+    await db.query(
       `UPDATE tables
        SET status = $2
        WHERE id = $1`,
       [session.table_id, TableStatus.AVAILABLE]
     );
 
-    await client.query('COMMIT');
+    if (ownClient) await db.query('COMMIT');
 
     return {
       session: serializeSession(closedSession),
       alreadyClosed: false,
     };
   } catch (err) {
-    try {
-      await client.query('ROLLBACK');
-    } catch (_) {
-      // Ignore rollback errors and preserve the original error.
+    if (ownClient) {
+      try {
+        await db.query('ROLLBACK');
+      } catch (_) {
+        // Ignore rollback errors and preserve the original error.
+      }
     }
 
     throw err;
   } finally {
-    client.release();
+    if (ownClient) db.release();
   }
 }
 
