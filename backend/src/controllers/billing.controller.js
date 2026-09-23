@@ -2,7 +2,7 @@
 
 const billingService = require('../services/billing.service');
 const { successResponse } = require('../utils/apiResponse');
-const { emitToOwner } = require('../sockets/emitters');
+const { emitToOwner, emitToSession } = require('../sockets/emitters');
 const { SOCKET_EVENTS } = require('../sockets/events');
 
 // Customer: running bill
@@ -28,6 +28,16 @@ async function finalizeBill(req, res) {
   );
 
   emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
+
+  // Realtime: notify the customer session that the bill has been finalized.
+  // The frontend useCustomerBill hook listens on bill:finalized and refreshes
+  // the running bill automatically. This complements the explicit refetch
+  // already performed by the checkout page after finalize.
+  emitToSession(
+    req.params.sessionToken,
+    SOCKET_EVENTS.BILL_FINALIZED,
+    { sessionToken: req.params.sessionToken }
+  );
 
   return successResponse(
     res,

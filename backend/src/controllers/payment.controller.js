@@ -1,6 +1,6 @@
 const paymentService = require('../services/payment.service');
 const { successResponse } = require('../utils/ApiResponse');
-const { emitToOwner } = require('../sockets/emitters');
+const { emitToOwner, emitToSession } = require('../sockets/emitters');
 const { SOCKET_EVENTS } = require('../sockets/events');
 
 // Customer: initiate payment
@@ -31,6 +31,19 @@ async function verifyPayment(req, res) {
   });
 
   emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
+
+  // Realtime: notify the customer session that payment has been verified.
+  // The frontend CustomerPaymentPage listens on payment:verified and
+  // transitions toward the receipt page. emitToSession is called AFTER
+  // the service returns, which is after the Phase 13D transaction
+  // (payment SUCCESSFUL + table AVAILABLE + session CLOSED) has committed.
+  if (!result.alreadySuccessful) {
+    emitToSession(
+      req.params.sessionToken,
+      SOCKET_EVENTS.PAYMENT_VERIFIED,
+      { sessionToken: req.params.sessionToken }
+    );
+  }
 
   return successResponse(
     res,
