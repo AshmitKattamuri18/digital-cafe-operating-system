@@ -65,12 +65,58 @@ export function stageTimestamps(placedAt: string): Date[] {
   return STAGE_OFFSET_MINS.map((m) => new Date(base + m * 60_000));
 }
 
+const BACKEND_TO_FRONTEND_STAGE: Record<string, OrderStatus> = {
+  ORDER_PLACED: "placed",
+  KITCHEN_RECEIVED: "confirmed",
+  PREPARING: "preparing",
+  READY: "ready",
+  SERVED: "served",
+};
+
+export function stageTimestampsFromHistory(
+  statusHistory: Array<{ status: string; timestamp: string }>
+): (Date | null)[] {
+  const result: (Date | null)[] = [];
+  for (const stage of ORDER_STAGES) {
+    const backendStatus = Object.entries(BACKEND_TO_FRONTEND_STAGE).find(
+      ([_, v]) => v === stage.status
+    )?.[0];
+    if (!backendStatus) {
+      result.push(null);
+      continue;
+    }
+    const entry = statusHistory.find(
+      (h) => h.status === backendStatus
+    );
+    result.push(entry ? new Date(entry.timestamp) : null);
+  }
+  return result;
+}
+
 export function formatOrderTime(date: Date): string {
   return formatTime(date);
 }
 
 /** Whole minutes elapsed since the order entered its current stage. */
 export function minsInStage(order: Order, now: number = Date.now()): number {
+  // Prefer real backend timestamp for the current stage when available.
+  if (order.statusHistory && order.statusHistory.length > 0) {
+    const backendStatus = Object.entries(
+      BACKEND_TO_FRONTEND_STAGE
+    ).find(([, v]) => v === order.status)?.[0];
+    if (backendStatus) {
+      const entry = order.statusHistory.find(
+        (h) => h.status === backendStatus
+      );
+      if (entry) {
+        return Math.max(
+          0,
+          Math.round((now - new Date(entry.timestamp).getTime()) / 60_000)
+        );
+      }
+    }
+  }
+  // Fallback to deterministic synthetic timestamps.
   const stamps = stageTimestamps(order.placedAt);
   const at = stamps[Math.min(stageIndex(order.status), stamps.length - 1)].getTime();
   return Math.max(0, Math.round((now - at) / 60_000));

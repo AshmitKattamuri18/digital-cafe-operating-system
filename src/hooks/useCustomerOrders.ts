@@ -94,13 +94,33 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
       setOrders((prev) =>
         prev.map((order) => {
           if (order.id !== data.orderId) return order;
-          // Only mutate status + updatedAt from the event.
-          // Prices, items, totals etc. remain from the authoritative
-          // GET response — never trust client-provided financial values.
+
+          // Append the new transition to statusHistory if not a duplicate.
+          // The backend event provides the server-generated status and
+          // updatedAt (the transition timestamp). We keep the backend
+          // status enum value in history so the timeline can map it to
+          // frontend stages — matching the shape the backend already returns.
+          const history = order.statusHistory || [];
+          const duplicate = history.some(
+            (h) => h.status === data.status && h.timestamp === data.updatedAt
+          );
+
+          if (duplicate) {
+            return {
+              ...order,
+              status: normaliseOrderStatus(data.status) as Order["status"],
+              updatedAt: data.updatedAt,
+            };
+          }
+
           return {
             ...order,
-            status: normaliseOrderStatus(data.status) as Order['status'],
+            status: normaliseOrderStatus(data.status) as Order["status"],
             updatedAt: data.updatedAt,
+            statusHistory: [
+              ...history,
+              { status: data.status, timestamp: data.updatedAt },
+            ],
           };
         })
       );

@@ -57,7 +57,11 @@ export function OrderDetailSheet({
           </p>
         ) : (
           <div className="rounded-2xl border border-border px-4 pt-4">
-            <OrderStatusTimeline status={order.status} placedAt={order.placedAt} />
+            <OrderStatusTimeline
+              status={order.status}
+              placedAt={order.placedAt}
+              statusHistory={order.statusHistory}
+            />
           </div>
         )}
 
