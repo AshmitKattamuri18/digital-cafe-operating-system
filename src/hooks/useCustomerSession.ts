@@ -63,12 +63,41 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
   const [error, setError] = React.useState<string | null>(null);
   const pendingJoinRef = React.useRef<string | null>(null);
   const mountedRef = React.useRef(true);
+  const joinedSessionRef = React.useRef<string | null>(null);
+
+  // --- room join/leave helpers ------------------------------------------
+
+  function joinSessionRoom(sessionToken: string, sock: Socket): void {
+    if (!sock || !sock.connected) {
+      // Will be retried when socket connects (see pendingJoinRef effect)
+      return;
+    }
+    sock.emit(
+      'room:join',
+      `session:${sessionToken}`,
+      sessionToken,
+      (response: { ok: boolean; room: string; message: string } | undefined) => {
+        if (!response?.ok) {
+          console.warn(`[customer-session] Failed to join room session:${sessionToken}:`, response?.message ?? 'no ack');
+        }
+      },
+    );
+  }
+
+  function leaveSessionRoom(currentToken: string | null): void {
+    if (!currentToken) return;
+    const sock = socket.socket;
+    if (!sock || !sock.connected) return;
+    sock.emit('room:leave', { room: `session:${currentToken}` });
+  }
 
   // Retry room join when socket connects (after session was created before socket was ready)
   React.useEffect(() => {
     if (pendingJoinRef.current && socket.socket?.connected && session?.sessionToken) {
       const token = pendingJoinRef.current;
       pendingJoinRef.current = null;
+      leaveSessionRoom(joinedSessionRef.current);
+      joinedSessionRef.current = token;
       joinSessionRoom(token, socket.socket!);
     }
   }, [socket.socket?.connected, session?.sessionToken]);
@@ -86,8 +115,12 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
               const updated = toSessionData(res.session, session!);
               setSession(updated);
               writeStoredSession(updated);
+              leaveSessionRoom(joinedSessionRef.current);
+              joinedSessionRef.current = updated.sessionToken;
               joinSessionRoom(updated.sessionToken, socket.socket!);
             } else {
+              leaveSessionRoom(joinedSessionRef.current);
+              joinedSessionRef.current = null;
               setSession(null);
               writeStoredSession(null);
               setError(res.message ?? 'Session no longer valid.');
@@ -97,6 +130,8 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
         .catch((err: unknown) => {
           if (mountedRef.current) {
             if (isApiError(err) && err.status === 404) {
+              leaveSessionRoom(joinedSessionRef.current);
+              joinedSessionRef.current = null;
               setSession(null);
               writeStoredSession(null);
             } else {
@@ -179,6 +214,8 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
           startedAt: data.startedAt,
           completedAt: data.completedAt,
         };
+        leaveSessionRoom(joinedSessionRef.current);
+        joinedSessionRef.current = newSession.sessionToken;
         setSession(newSession);
         writeStoredSession(newSession);
         pendingJoinRef.current = newSession.sessionToken;
@@ -208,10 +245,12 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
 
   const clearSession = React.useCallback(() => {
     pendingJoinRef.current = null;
+    leaveSessionRoom(joinedSessionRef.current);
+    joinedSessionRef.current = null;
     writeStoredSession(null);
     setSession(null);
     setError(null);
-  }, []);
+  }, [socket]);
 
   const value: CustomerSessionState = React.useMemo(
     () => ({
@@ -224,6 +263,13 @@ export function CustomerSessionProvider({ children }: { children: React.ReactNod
     }),
     [session, loading, error, retry, clearSession],
   );
+
+  // Leave the session room on unmount.
+  React.useEffect(() => {
+    return () => {
+      leaveSessionRoom(joinedSessionRef.current);
+    };
+  }, []);
 
   return React.createElement(CustomerSessionContext, { value }, children);
 }
@@ -260,23 +306,4 @@ function toSessionData(data: SessionResponseData, fallback: CustomerSessionData)
     startedAt: data.startedAt,
     completedAt: data.completedAt,
   };
-}
-
-// --- socket room join ------------------------------------------------------
-
-function joinSessionRoom(sessionToken: string, socket: Socket): void {
-  if (!socket || !socket.connected) {
-    // Will be retried when socket connects (see pendingJoinRef effect)
-    return;
-  }
-  socket.emit(
-    'room:join',
-    `session:${sessionToken}`,
-    sessionToken,
-    (response: { ok: boolean; room: string; message: string } | undefined) => {
-      if (!response?.ok) {
-        console.warn(`[customer-session] Failed to join room session:${sessionToken}:`, response?.message ?? 'no ack');
-      }
-    },
-  );
 }
