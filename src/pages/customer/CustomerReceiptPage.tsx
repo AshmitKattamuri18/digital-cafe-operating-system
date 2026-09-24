@@ -149,7 +149,26 @@ export function CustomerReceiptPage() {
     );
   }
 
-  if (!session || session.status !== 'ACTIVE') {
+  if (!session) {
+    return (
+      <div className="flex min-h-[70vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
+      </div>
+    );
+  }
+
+  // If the bill is already PAID, the receipt is available regardless of
+  // session status (the session is closed by the backend after successful
+  // payment). Only block when the session is inactive AND there's no paid bill.
+  if (session.status !== 'ACTIVE' && !runningBill?.bill) {
+    return (
+      <div className="flex min-h-[70vh] items-center justify-center">
+        <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
+      </div>
+    );
+  }
+
+  if (session.status !== 'ACTIVE' && runningBill?.bill && runningBill.bill.status !== 'PAID') {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
         <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
