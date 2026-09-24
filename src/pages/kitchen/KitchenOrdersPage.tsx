@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PackageCheck, Search, Soup } from "lucide-react";
 import type { KitchenQueue } from "../../types/kitchen";
@@ -38,6 +38,7 @@ export function KitchenOrdersPage() {
     startPreparing,
     markReady,
     markServed,
+    refreshCustomerTickets: refetch,
   } = kitchen;
   const now = useNow(1000);
   const [params, setParams] = useSearchParams();
@@ -58,6 +59,17 @@ export function KitchenOrdersPage() {
     if (q === "all") setParams({}, { replace: true });
     else setParams({ status: q }, { replace: true });
   };
+
+  // When the URL status changes, refetch from the API with the new filter.
+  useEffect(() => {
+    const q = queue;
+    if (q === "all") {
+      refetch();
+    } else {
+      refetch({ status: q, queue: q });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue]);
 
   const visible = useMemo(() => filterTickets(tickets, { queue, query }, now), [tickets, queue, query, now]);
 

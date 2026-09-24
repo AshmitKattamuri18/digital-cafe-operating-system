@@ -49,7 +49,7 @@ export function useKitchen(): {
   resolveRequest: (id: string) => Promise<void>;
   logBillRequest: (tableDisplay: string) => void;
   markTableAvailable: (tableId: string) => Promise<void>;
-  refreshCustomerTickets: () => void;
+  refreshCustomerTickets: (params?: Record<string, string>) => void;
   dismissFresh: (orderId: string) => void;
 } {
   const ordersHook = useKitchenOrders();
@@ -169,9 +169,12 @@ export function useKitchen(): {
     // Kitchen only acknowledges/resolves existing requests via acknowledgeRequest/resolveRequest.
   }, []);
 
-  const refreshCustomerTickets = React.useCallback(() => {
-    ordersHook.refetch();
-  }, [ordersHook]);
+  const refreshCustomerTickets = React.useCallback(
+    (params?: Record<string, string>) => {
+      ordersHook.refetch(params);
+    },
+    [ordersHook],
+  );
 
   const dismissFresh = React.useCallback((_orderId: string) => {
     // Fresh state is now backend-driven; no local dismissal needed.
