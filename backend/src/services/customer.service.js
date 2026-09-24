@@ -228,6 +228,7 @@ function toCustomerOrder(order) {
     total: Number(order.total),
     specialRequests: order.specialRequests,
     createdAt: order.createdAt,
+    placedAt: order.createdAt,
     updatedAt: order.updatedAt,
     estPrepMins:
       order.preparationTime != null

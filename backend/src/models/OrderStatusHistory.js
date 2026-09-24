@@ -17,7 +17,7 @@ async function create(orderId, status, changedBy = null, client = null) {
 
 async function listByOrder(orderId) {
   const { rows } = await query(
-    'SELECT * FROM "OrderStatusHistory" WHERE "orderId" = $1 ORDER BY "changedAt"',
+    'SELECT * FROM "OrderStatusHistory" WHERE "orderId" = $1 ORDER BY "timestamp"',
     [orderId]
   );
   return rows;

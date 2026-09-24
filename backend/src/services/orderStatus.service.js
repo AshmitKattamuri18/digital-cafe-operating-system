@@ -82,18 +82,20 @@ async function advanceStatus(
 
   // Phase 8:
   // Find the session so we know both the table room and
-  // restaurant kitchen room that should receive the event.
+  // restaurant kitchen room that should receive the event,
+  // plus the customer session room for the active event contract.
   const session = await DiningSession.findById(
-    order.session_id
+    order.diningSessionId
   );
 
   if (session) {
     emitOrderStatusUpdate({
-      tableId: session.table_id,
-      restaurantId: session.restaurant_id,
+      tableId: session.tableId,
+      restaurantId: session.restaurantId,
       orderId: updated.id,
-      orderNumber: updated.order_number,
+      orderNumber: updated.orderNumber,
       status: updated.status,
+      sessionToken: session.sessionToken,
     });
   }
 
@@ -116,11 +118,11 @@ async function getStatusWithHistory(orderId) {
 
   return {
     orderId: order.id,
-    orderNumber: order.order_number,
+    orderNumber: order.orderNumber,
     status: order.status,
     history: history.map((item) => ({
       status: item.status,
-      changedAt: item.changed_at,
+      timestamp: item.timestamp,
     })),
   };
 }

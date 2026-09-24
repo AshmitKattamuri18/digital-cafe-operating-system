@@ -36,14 +36,16 @@ function emitOrderStatusUpdate({
   orderId,
   orderNumber,
   status,
+  sessionToken,
 }) {
   const payload = {
     orderId,
     orderNumber,
     status,
-    at: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   };
 
+  // Legacy emissions for kitchen/table consumers.
   emitToTable(
     tableId,
     SOCKET_EVENTS.ORDER_STATUS,
@@ -55,6 +57,18 @@ function emitOrderStatusUpdate({
     SOCKET_EVENTS.ORDER_STATUS,
     payload
   );
+
+  // Active customer event contract: emit to the session room so the
+  // customer frontend (useCustomerOrders) receives the same
+  // ORDER_STATUS_CHANGED event that kitchen status changes emit.
+  if (sessionToken) {
+    emitToSession(sessionToken, SOCKET_EVENTS.ORDER_STATUS_CHANGED, {
+      orderId,
+      orderNumber,
+      status,
+      updatedAt: payload.updatedAt,
+    });
+  }
 }
 
 function emitNewOrder({ restaurantId, order }) {
