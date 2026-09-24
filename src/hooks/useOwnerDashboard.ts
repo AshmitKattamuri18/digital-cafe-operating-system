@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { get, isApiError } from '../lib/api';
+import { useSocket } from '../hooks/useSocket';
+import { SOCKET_EVENTS } from '../hooks/socketEvents';
 
 // ── Backend types (mirror owner.service.js output) ──────────────────────
 
@@ -123,6 +125,15 @@ export function useOwnerDashboard(): {
   const refetch = React.useCallback(() => {
     setCycle((c) => c + 1);
   }, []);
+
+  // Realtime: refresh dashboard when backend emits OWNER_DASHBOARD_UPDATED
+  const { socket, on, off } = useSocket();
+  React.useEffect(() => {
+    if (!socket) return;
+    const handleDashboardUpdate = () => setCycle((c) => c + 1);
+    on(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, handleDashboardUpdate);
+    return () => off(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, handleDashboardUpdate);
+  }, [socket, on, off]);
 
   return { loading, error, dashboard, refetch };
 }

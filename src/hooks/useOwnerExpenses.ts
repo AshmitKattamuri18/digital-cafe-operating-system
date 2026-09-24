@@ -1,5 +1,7 @@
 import * as React from 'react';
 import { post, patch, del, get, isApiError } from '../lib/api';
+import { useSocket } from '../hooks/useSocket';
+import { SOCKET_EVENTS } from '../hooks/socketEvents';
 
 export interface ExpenseDto {
   id: string;
@@ -110,6 +112,23 @@ export function useOwnerExpenses(): {
     },
     [],
   );
+
+  // Realtime: refresh expenses when backend emits CRUD events
+  const { socket, on, off } = useSocket();
+  React.useEffect(() => {
+    if (!socket) return;
+    const handleCreated = () => setCycle((c) => c + 1);
+    const handleUpdated = () => setCycle((c) => c + 1);
+    const handleDeleted = () => setCycle((c) => c + 1);
+    on(SOCKET_EVENTS.EXPENSE_CREATED, handleCreated);
+    on(SOCKET_EVENTS.EXPENSE_UPDATED, handleUpdated);
+    on(SOCKET_EVENTS.EXPENSE_DELETED, handleDeleted);
+    return () => {
+      off(SOCKET_EVENTS.EXPENSE_CREATED, handleCreated);
+      off(SOCKET_EVENTS.EXPENSE_UPDATED, handleUpdated);
+      off(SOCKET_EVENTS.EXPENSE_DELETED, handleDeleted);
+    };
+  }, [socket, on, off]);
 
   return { expenses, loading, error, createExpense, updateExpense, deleteExpense, refetch };
 }
