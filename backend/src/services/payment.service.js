@@ -219,7 +219,7 @@ async function verifyPayment({
        SET
          "status" = 'SUCCESSFUL',
          "transactionId" = COALESCE($2, "transactionId"),
-         "verifiedAt" = NOW()
+         "completedAt" = NOW()
        WHERE "id" = $1
          AND "billId" = $3
          AND "status" IN ('PENDING', 'INITIATED')

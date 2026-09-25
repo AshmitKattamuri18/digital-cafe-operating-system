@@ -90,11 +90,11 @@ async function updateStatus(
      SET
        "status" = $2::payment_status,
        "transactionId" = COALESCE($3::text, "transactionId"),
-       "verifiedAt" =
+       "completedAt" =
          CASE
            WHEN $2::payment_status = 'SUCCESSFUL'::payment_status
            THEN NOW()
-           ELSE "verifiedAt"
+           ELSE "completedAt"
          END
      WHERE "id" = $1
      RETURNING *`,

@@ -17,7 +17,7 @@ function billingError(message, statusCode, code) {
 }
 
 async function serializeBill(b, paymentVerifiedAt = null) {
-  const paidAt = paymentVerifiedAt ?? (await Payment.findLiveByBillId(b.id))?.verifiedAt ?? null;
+  const paidAt = paymentVerifiedAt ?? (await Payment.findLiveByBillId(b.id))?.completedAt ?? null;
   return {
     id: b.id,
     billNumber: b.billNumber,
@@ -75,7 +75,7 @@ async function getRunningBill(sessionToken) {
     orders = await Promise.all(billOrders.map(serializeOrderWithItems));
 
     const payment = await Payment.findLiveByBillId(existingBill.id);
-    const paidAt = payment?.verifiedAt ?? null;
+    const paidAt = payment?.completedAt ?? null;
 
     billData = await serializeBill(existingBill, paidAt);
     totals = computeBillTotals(orders);
