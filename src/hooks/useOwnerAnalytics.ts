@@ -99,11 +99,11 @@ export interface AnalyticsReport {
     coverage: number;
   };
   topItems: Array<{
-    menuItemId: number;
+    menuItemId: string;
     name: string;
     isVeg: boolean | null;
     isAvailable: boolean;
-    categoryId: number | null;
+    categoryId: string | null;
     categoryName: string;
     quantitySold: number;
     grossSales: number;
@@ -111,7 +111,7 @@ export interface AnalyticsReport {
     contributionPct: number;
   }>;
   topCategories: Array<{
-    categoryId: number | null;
+    categoryId: string | null;
     categoryName: string;
     quantitySold: number;
     grossSales: number;
