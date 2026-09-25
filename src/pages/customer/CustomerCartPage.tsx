@@ -4,6 +4,7 @@ import { CheckCircle2, Clock, ShoppingBag, TriangleAlert } from "lucide-react";
 import { useCart } from "../../store/cart";
 import { useTableContext } from "../../hooks/useTableContext";
 import { useCustomerSession } from "../../hooks/useCustomerSession";
+import { useCustomerMenu } from "../../hooks/useCustomerMenu";
 import { restaurant } from "../../data/restaurant";
 import { formatINR } from "../../lib/utils";
 import { cartSubtotal, cartTax, cartTotal, estimatePrepForOrder } from "../../lib/cart";
@@ -12,6 +13,7 @@ import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/States";
 import { PageHeader } from "../../components/ui/PageHeader";
+import type { MenuItem } from "../../types";
 
 /* Phase 3 cart + mock order placement. The confirmation renders here once
    the cart clears; full order tracking arrives in Phase 4. */
@@ -24,6 +26,7 @@ export function CustomerCartPage() {
   const [placing, setPlacing] = useState(false);
 
   const { session } = useCustomerSession();
+  const { items: liveMenuItems, loading: menuLoading } = useCustomerMenu();
 
   useEffect(() => {
     if (lines.length > 0) setPlacing(false);
@@ -35,8 +38,13 @@ export function CustomerCartPage() {
       setProblems(["No active session — please start a dining session first."]);
       return;
     }
+    if (menuLoading) {
+      setProblems(["Menu is still loading. Please wait a moment and try again."]);
+      return;
+    }
+    if (problems.some((p) => p.startsWith("Menu is still loading"))) return;
     setPlacing(true);
-    const result = await placeOrder({ sessionToken: session.sessionToken, tableNumber, tableDisplay });
+    const result = await placeOrder({ sessionToken: session.sessionToken, tableNumber, tableDisplay, liveMenuItems });
     if (result.ok) {
       setProblems([]);
     } else {
@@ -52,6 +60,7 @@ export function CustomerCartPage() {
           dismissOrder();
           void navigate(`/customer/menu${search}`);
         }}
+        liveMenuItems={liveMenuItems}
       />
     );
   }
@@ -144,7 +153,7 @@ export function CustomerCartPage() {
   );
 }
 
-function OrderConfirmationView({ onBack }: { onBack: () => void }) {
+function OrderConfirmationView({ onBack, liveMenuItems }: { onBack: () => void; liveMenuItems?: MenuItem[] }) {
   const { lastOrder } = useCart();
   const { tableDisplay } = useTableContext();
   const { search } = useLocation();
@@ -155,7 +164,7 @@ function OrderConfirmationView({ onBack }: { onBack: () => void }) {
   }, []);
 
   if (!lastOrder) return null;
-  const prep = estimatePrepForOrder(lastOrder);
+  const prep = estimatePrepForOrder(lastOrder, liveMenuItems);
 
   return (
     <div className="flex flex-col gap-4">

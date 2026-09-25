@@ -7,6 +7,7 @@ import { formatOrderTime, stageLabel } from "../../lib/orders";
 import { useTableContext } from "../../hooks/useTableContext";
 import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { useCustomerOrders } from "../../hooks/useCustomerOrders";
+import { useCustomerMenu } from "../../hooks/useCustomerMenu";
 import { OrderDetailSheet } from "../../components/customer/OrderDetailSheet";
 import { Badge } from "../../components/ui/Badge";
 import { Card, CardContent } from "../../components/ui/Card";
@@ -24,6 +25,7 @@ export function CustomerOrdersPage() {
 
   const { session } = useCustomerSession();
   const { orders, loading, error, refetch } = useCustomerOrders();
+  const { items: liveMenuItems } = useCustomerMenu();
 
   const selected: Order | null = orders.find((o) => o.id === selectedId) ?? null;
 
@@ -157,6 +159,7 @@ export function CustomerOrdersPage() {
         onClose={() => {
           setSelectedId(null);
         }}
+        liveMenuItems={liveMenuItems}
       />
     </div>
   );
