@@ -30,7 +30,7 @@ function persistStaff(value: { name: string; email: string; loginAt: string } | 
 }
 
 const KITCHEN_STAFF = [
-  { name: 'Chef Rao', email: 'kitchen@cafe.demo', password: 'kitchen123' },
+  { name: 'Chef Rao', email: 'kitchen@digitalcafe.local', password: 'Kitchen@123' },
   { name: 'Sous Chef Meera', email: 'meera@cafe.demo', password: 'kitchen123' },
 ];
 

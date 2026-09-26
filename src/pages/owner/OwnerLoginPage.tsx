@@ -66,7 +66,7 @@ export function OwnerLoginPage() {
                 label="Email"
                 type="email"
                 autoComplete="username"
-                placeholder="owner@cafe.demo"
+                placeholder="owner@digitalcafe.local"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -113,8 +113,8 @@ export function OwnerLoginPage() {
               </Button>
 
               <p className="type-caption rounded-xl bg-cream-100 px-3 py-2">
-                Demo credentials — email <span className="font-mono font-semibold">owner@cafe.demo</span>, password{" "}
-                <span className="font-mono font-semibold">owner123</span>
+                Demo credentials — email <span className="font-mono font-semibold">owner@digitalcafe.local</span>, password{" "}
+                <span className="font-mono font-semibold">Owner@123</span>
               </p>
 
               <Link to="/" className="type-body py-1 text-center font-semibold text-espresso-700 hover:underline">
