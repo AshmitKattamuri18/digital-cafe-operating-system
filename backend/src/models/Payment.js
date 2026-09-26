@@ -7,22 +7,23 @@ async function create({
   amount,
   transactionId = null,
 }) {
+  const { randomUUID } = require('node:crypto');
+  const id = randomUUID();
+  const now = new Date().toISOString();
   const { rows } = await query(
     `INSERT INTO "Payment" (
-      "billId",
-      "method",
-      "status",
-      "amount",
-      "transactionId"
+      "id", "billId", "method", "status", "amount", "transactionId", "updatedAt"
     )
-    VALUES ($1, $2, $3, $4, $5)
+    VALUES ($1, $2, $3, $4, $5, $6, $7)
     RETURNING *`,
     [
+      id,
       billId,
       method,
       status,
       amount,
       transactionId,
+      now,
     ]
   );
 

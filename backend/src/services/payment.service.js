@@ -60,7 +60,10 @@ async function getBillForSession(sessionToken) {
 
   return {
     session,
-    bill,
+    bill: {
+      ...bill,
+      sessionId: bill.diningSessionId,
+    },
   };
 }
 
@@ -87,7 +90,10 @@ async function getBillForSessionById(sessionId) {
 
   return {
     session,
-    bill,
+    bill: {
+      ...bill,
+      sessionId: bill.diningSessionId,
+    },
   };
 }
 
@@ -249,6 +255,14 @@ async function verifyPayment({
         'PAYMENT_VERIFICATION_FAILED'
       );
     }
+
+    // Update the bill to PAID within the same transaction.
+    await client.query(
+      `UPDATE "Bill"
+       SET "status" = 'PAID', "paidAt" = NOW()
+       WHERE "id" = $1`,
+      [bill.id]
+    );
 
     const tableId = await getTableIdFromSession(
       client,

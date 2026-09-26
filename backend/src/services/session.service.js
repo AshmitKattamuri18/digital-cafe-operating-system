@@ -119,7 +119,7 @@ async function closeSession(sessionId, client = null) {
 
     const sessionResult = await db.query(
       `SELECT *
-       FROM dining_sessions
+       FROM "DiningSession"
        WHERE id = $1
        FOR UPDATE`,
       [sessionId]
@@ -147,11 +147,11 @@ async function closeSession(sessionId, client = null) {
     }
 
     const unbilledResult = await db.query(
-      `SELECT id, order_number, status
-       FROM orders
-       WHERE session_id = $1
+      `SELECT id, "orderNumber", status, "total"
+       FROM "Order"
+       WHERE "diningSessionId" = $1
          AND status <> $2
-         AND bill_id IS NULL`,
+         AND "billId" IS NULL`,
       [sessionId, OrderStatus.CANCELLED]
     );
 
@@ -164,11 +164,11 @@ async function closeSession(sessionId, client = null) {
     }
 
     const billsResult = await db.query(
-      `SELECT *
-       FROM bills
-       WHERE session_id = $1
+      `SELECT id, billNumber, status, paidAt, "diningSessionId"
+       FROM "Bill"
+       WHERE "diningSessionId" = $1
          AND is_final = true
-       ORDER BY created_at`,
+       ORDER BY createdAt`,
       [sessionId]
     );
 
@@ -182,18 +182,18 @@ async function closeSession(sessionId, client = null) {
 
     for (const bill of billsResult.rows) {
       const paymentResult = await db.query(
-        `SELECT id, status, amount, transaction_id
-         FROM payments
-         WHERE bill_id = $1
+        `SELECT id, status, amount, "transactionId"
+         FROM "Payment"
+         WHERE "billId" = $1
            AND status = $2
-         ORDER BY created_at DESC
+         ORDER BY "createdAt" DESC
          LIMIT 1`,
         [bill.id, PaymentStatus.SUCCESSFUL]
       );
 
       if (paymentResult.rows.length === 0) {
         throw new AppError(
-          `Session cannot be closed because bill ${bill.bill_number} is not paid`,
+          `Session cannot be closed because bill ${bill.billNumber} is not paid`,
           409,
           'BILL_NOT_PAID'
         );
@@ -203,21 +203,21 @@ async function closeSession(sessionId, client = null) {
     const closedAt = new Date();
 
     const closedSessionResult = await db.query(
-      `UPDATE dining_sessions
-       SET is_active = false,
-           closed_at = $2
+      `UPDATE "DiningSession"
+       SET "isActive" = false,
+           "closedAt" = $2
        WHERE id = $1
-       RETURNING *`,
+       RETURNING id, "tableId", "restaurantId", "isActive", "openedAt", "closedAt"`,
       [sessionId, closedAt]
     );
 
     const closedSession = closedSessionResult.rows[0];
 
     await db.query(
-      `UPDATE tables
-       SET status = $2
+      `UPDATE "Table"
+       SET "status" = $2
        WHERE id = $1`,
-      [session.table_id, TableStatus.AVAILABLE]
+      [closedSession.tableId, TableStatus.AVAILABLE]
     );
 
     if (ownClient) await db.query('COMMIT');

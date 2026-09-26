@@ -3,7 +3,7 @@ const { query } = require('../config/database');
 const { randomUUID } = require('node:crypto');
 
 async function create({ sessionId, restaurantId, tableId, billNumber, subtotal, gstAmount, total, isFinal }) {
-  const status = isFinal ? 'PAID' : 'UNPAID';
+  const status = 'UNPAID';
   const id = randomUUID();
   const now = new Date().toISOString();
   const { rows } = await query(
@@ -30,11 +30,12 @@ async function listBySession(sessionId) {
   return rows;
 }
 
-// Check if a finalized (PAID) bill exists for this session.
-// Prisma Bill uses "status" = 'PAID' instead of legacy isFinal = true.
+// Check if a finalized bill exists for this session.
+// A bill is finalized when it has been created by finalizeBill() — it starts as UNPAID
+// and transitions to PAID only after successful payment verification.
 async function hasFinalizedBill(sessionId) {
   const { rows } = await query(
-    'SELECT * FROM "Bill" WHERE "diningSessionId" = $1 AND "status" = \'PAID\'',
+    'SELECT * FROM "Bill" WHERE "diningSessionId" = $1 ORDER BY "createdAt" DESC LIMIT 1',
     [sessionId]
   );
   return rows[0] || null;
