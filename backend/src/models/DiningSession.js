@@ -2,7 +2,7 @@ const { query } = require('../config/database');
 
 async function findActiveByTable(tableId) {
   const { rows } = await query(
-    'SELECT * FROM "DiningSession" WHERE "tableId" = $1 AND "isActive" = true LIMIT 1',
+    'SELECT * FROM "DiningSession" WHERE "tableId" = $1 AND "status" = \'ACTIVE\' LIMIT 1',
     [tableId]
   );
   return rows[0] || null;
@@ -15,8 +15,8 @@ async function findById(id) {
 
 async function create({ restaurantId, tableId }) {
   const { rows } = await query(
-    `INSERT INTO "DiningSession" ("restaurantId", "tableId", "isActive")
-     VALUES ($1, $2, true) RETURNING *`,
+    `INSERT INTO "DiningSession" ("restaurantId", "tableId", "status")
+     VALUES ($1, $2, 'ACTIVE') RETURNING *`,
     [restaurantId, tableId]
   );
   return rows[0];

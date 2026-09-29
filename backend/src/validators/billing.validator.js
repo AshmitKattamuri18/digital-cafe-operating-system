@@ -12,7 +12,13 @@ const sessionTokenParam = z.object({
 // The server calculates all billing values.
 const finalizeBodySchema = z.object({}).strict();
 
+// Staff: view bill by ID
+const billIdParam = z.object({
+  id: z.string().uuid('Invalid bill id'),
+});
+
 module.exports = {
   sessionTokenParam,
   finalizeBodySchema,
+  billIdParam,
 };

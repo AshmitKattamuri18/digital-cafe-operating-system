@@ -20,9 +20,9 @@ function serializeSession(session) {
     id: session.id,
     tableId: session.table_id,
     restaurantId: session.restaurant_id,
-    isActive: session.is_active,
-    openedAt: session.opened_at,
-    closedAt: session.closed_at,
+    isActive: session.status === 'ACTIVE',
+    openedAt: session.started_at,
+    completedAt: session.completed_at,
   };
 }
 
@@ -137,7 +137,7 @@ async function closeSession(sessionId, client = null) {
 
     // Idempotent: an already closed session is already in
     // the desired final state.
-    if (!session.is_active) {
+    if (session.status !== 'ACTIVE') {
       if (ownClient) await db.query('COMMIT');
 
       return {
@@ -146,13 +146,15 @@ async function closeSession(sessionId, client = null) {
       };
     }
 
+    // Check: are there orders in the session that are not yet SERVED?
+    // Session can only close when all orders are SERVED (or PAID).
+    // Order has no billId column — billing is tracked via Payment→Bills→Orders.
     const unbilledResult = await db.query(
       `SELECT id, "orderNumber", status, "total"
        FROM "Order"
        WHERE "diningSessionId" = $1
-         AND status <> $2
-         AND "billId" IS NULL`,
-      [sessionId, OrderStatus.CANCELLED]
+         AND status <> 'SERVED'::"OrderStatus"`,
+      [sessionId]
     );
 
     if (unbilledResult.rows.length > 0) {
@@ -163,12 +165,13 @@ async function closeSession(sessionId, client = null) {
       );
     }
 
+    // Check for finalized bills (PAID or PAYMENT_PENDING) for this session
     const billsResult = await db.query(
-      `SELECT id, billNumber, status, paidAt, "diningSessionId"
+      `SELECT id, "billNumber", status, "paidAt", "diningSessionId"
        FROM "Bill"
        WHERE "diningSessionId" = $1
-         AND is_final = true
-       ORDER BY createdAt`,
+         AND "status" IN ('PAID'::"BillStatus", 'PAYMENT_PENDING'::"BillStatus")
+       ORDER BY "createdAt"`,
       [sessionId]
     );
 
@@ -185,10 +188,10 @@ async function closeSession(sessionId, client = null) {
         `SELECT id, status, amount, "transactionId"
          FROM "Payment"
          WHERE "billId" = $1
-           AND status = $2
+           AND status = 'SUCCESSFUL'::"PaymentStatus"
          ORDER BY "createdAt" DESC
          LIMIT 1`,
-        [bill.id, PaymentStatus.SUCCESSFUL]
+        [bill.id]
       );
 
       if (paymentResult.rows.length === 0) {

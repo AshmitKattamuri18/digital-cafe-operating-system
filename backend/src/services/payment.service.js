@@ -452,7 +452,7 @@ async function getPaymentByIdForRestaurant({
     );
   }
 
-  const bill = await Bill.findById(payment.bill_id);
+  const bill = await Bill.findById(payment.billId);
 
   if (!bill) {
     throw paymentError(
@@ -462,11 +462,11 @@ async function getPaymentByIdForRestaurant({
     );
   }
 
-  const session = await DiningSession.findById(bill.session_id);
+  const session = await DiningSession.findById(bill.diningSessionId);
 
   if (
     !session ||
-    session.restaurant_id !== restaurantId
+    session.restaurantId !== restaurantId
   ) {
     throw paymentError(
       'Payment not found',

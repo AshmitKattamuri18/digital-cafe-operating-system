@@ -19,7 +19,7 @@ const kitchenController = require('../controllers/kitchen.controller');
 
 const router = Router();
 
-router.use(requireAuth, requireRole('KITCHEN', 'OWNER'));
+router.use(requireAuth, requireRole('KITCHEN'));
 
 router.get('/orders', validate({ query: ordersQuerySchema }), asyncHandler(kitchenController.listOrders));
 router.get(

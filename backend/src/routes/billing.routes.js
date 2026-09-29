@@ -15,6 +15,7 @@ const { z } = require('zod');
 const {
   sessionTokenParam,
   finalizeBodySchema,
+  billIdParam,
 } = require('../validators/billing.validator');
 
 const billingController = require('../controllers/billing.controller');
@@ -44,9 +45,7 @@ router.get(
   requireAuth,
   requireRole('OWNER', 'KITCHEN'),
   validate({
-    params: {
-      id: z.string().uuid('Invalid bill id'),
-    },
+    params: billIdParam,
   }),
   asyncHandler(billingController.getBill)
 );
