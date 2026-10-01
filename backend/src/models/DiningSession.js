@@ -24,7 +24,7 @@ async function create({ restaurantId, tableId }) {
 
 async function close(id) {
   const { rows } = await query(
-    `UPDATE "DiningSession" SET "isActive" = false, "completedAt" = now()
+    `UPDATE "DiningSession" SET "status" = 'COMPLETED', "completedAt" = now()
      WHERE "id" = $1 RETURNING *`,
     [id]
   );

@@ -118,7 +118,7 @@ async function closeSession(sessionId, client = null) {
     if (ownClient) await db.query('BEGIN');
 
     const sessionResult = await db.query(
-      `SELECT *
+      `SELECT id, "tableId" AS "table_id", "restaurantId" AS "restaurant_id", "status", "startedAt" AS "started_at", "completedAt" AS "completed_at"
        FROM "DiningSession"
        WHERE id = $1
        FOR UPDATE`,
@@ -207,10 +207,10 @@ async function closeSession(sessionId, client = null) {
 
     const closedSessionResult = await db.query(
       `UPDATE "DiningSession"
-       SET "isActive" = false,
-           "closedAt" = $2
-       WHERE id = $1
-       RETURNING id, "tableId", "restaurantId", "isActive", "openedAt", "closedAt"`,
+      SET "status" = 'COMPLETED',
+          "completedAt" = $2
+      WHERE id = $1
+      RETURNING id, "tableId" AS "table_id", "restaurantId" AS "restaurant_id", "status", "startedAt" AS "started_at", "completedAt" AS "completed_at"`,
       [sessionId, closedAt]
     );
 
@@ -218,9 +218,10 @@ async function closeSession(sessionId, client = null) {
 
     await db.query(
       `UPDATE "Table"
-       SET "status" = $2
+       SET "status" = $2,
+           "isActive" = true
        WHERE id = $1`,
-      [closedSession.tableId, TableStatus.AVAILABLE]
+      [closedSession.table_id, TableStatus.AVAILABLE]
     );
 
     if (ownClient) await db.query('COMMIT');
