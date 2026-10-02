@@ -23,8 +23,8 @@ function round2(n) {
 function serializeOrder(o) {
   return {
     id: o.id,
-    sessionId: o.session_id,
-    orderNumber: o.order_number,
+    sessionId: o.diningSessionId,
+    orderNumber: o.orderNumber,
     status: o.status,
     subtotal: Number(o.subtotal),
     gstAmount: Number(o.gst_amount),

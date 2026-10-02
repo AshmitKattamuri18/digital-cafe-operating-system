@@ -18,21 +18,21 @@ function round2(n) {
 function serializeSession(session) {
   return {
     id: session.id,
-    tableId: session.table_id,
-    restaurantId: session.restaurant_id,
+    tableId: session.tableId,
+    restaurantId: session.restaurantId,
     isActive: session.status === 'ACTIVE',
-    openedAt: session.started_at,
-    completedAt: session.completed_at,
+    openedAt: session.startedAt,
+    completedAt: session.completedAt,
   };
 }
 
 function serializeOrderSummary(o) {
   return {
     id: o.id,
-    orderNumber: o.order_number,
+    orderNumber: o.orderNumber,
     status: o.status,
     total: Number(o.total),
-    createdAt: o.created_at,
+    createdAt: o.createdAt,
   };
 }
 
@@ -57,8 +57,8 @@ async function buildSessionResponse(session) {
           billable.reduce((s, o) => s + Number(o.subtotal), 0)
         ),
         gstAmount: round2(
-          billable.reduce((s, o) => s + Number(o.gst_amount), 0)
-        ),
+                  billable.reduce((s, o) => s + Number(o.gst), 0)
+                ),
         total: round2(
           billable.reduce((s, o) => s + Number(o.total), 0)
         ),

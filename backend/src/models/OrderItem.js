@@ -10,14 +10,26 @@ async function createMany(orderId, items, client = null) {
   for (const item of items) {
     const { rows } = await runner.query(
       `INSERT INTO "OrderItem" (
+        "id",
         "orderId",
         "menuItemId",
         "quantity",
         "unitPrice",
-        "specialRequest"
+        "itemTotal",
+        "specialRequest",
+        "updatedAt"
       )
-      VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [orderId, item.menuItemId, item.quantity, item.unitPrice, item.specialRequest || null]
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [
+        crypto.randomUUID(),
+        orderId,
+        item.menuItemId,
+        item.quantity,
+        item.unitPrice,
+        item.unitPrice * item.quantity,
+        item.specialRequest || null,
+        new Date().toISOString(),
+      ]
     );
     inserted.push(rows[0]);
   }

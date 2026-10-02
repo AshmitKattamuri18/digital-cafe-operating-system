@@ -5,12 +5,13 @@ async function create(orderId, status, changedBy = null, client = null) {
   const runner = client || { query: (text, params) => query(text, params) };
   const { rows } = await runner.query(
     `INSERT INTO "OrderStatusHistory" (
+      "id",
       "orderId",
       "status",
-      "changedBy"
+      "changedByUserId"
     )
-    VALUES ($1, $2, $3) RETURNING *`,
-    [orderId, status, changedBy]
+    VALUES ($1, $2, $3, $4) RETURNING *`,
+    [crypto.randomUUID(), orderId, status, changedBy]
   );
   return rows[0];
 }
