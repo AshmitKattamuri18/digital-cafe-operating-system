@@ -5,7 +5,7 @@ const Order = require('../models/Order');
 const OrderItem = require('../models/OrderItem');
 const env = require('../config/env');
 const { generateOrderNumber } = require('../utils/orderNumber');
-const { emitNewOrder } = require('../sockets/emitters');
+const { notifyNewOrder } = require('./kitchen.service');
 
 class AppError extends Error {
   constructor(message, statusCode, code, details = null) {
@@ -158,15 +158,17 @@ async function createOrder({
   const serializedOrder = serializeOrder(order);
   const serializedItems = orderItems.map(serializeItem);
 
-  // Phase 8:
-  // Notify the restaurant's kitchen that a new order arrived.
-  emitNewOrder({
-    restaurantId: session.restaurant_id,
-    order: {
-      ...serializedOrder,
-      tableId: session.table_id,
-      items: serializedItems,
-    },
+  const table = await Table.findById(session.tableId);
+  const tableNumber = table ? table.tableNumber : null;
+
+  // Notify kitchen through the same canonical contract used by customer.service.js.
+  notifyNewOrder({
+    id: serializedOrder.id,
+    orderNumber: serializedOrder.orderNumber,
+    tableId: session.tableId,
+    tableNumber,
+    diningSessionId: order.diningSessionId,
+    status: order.status,
   });
 
   return {
