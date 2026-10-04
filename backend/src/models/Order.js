@@ -100,6 +100,7 @@ async function listUnbilledBySession(sessionId) {
     `SELECT *
      FROM "Order"
      WHERE "diningSessionId" = $1
+       AND "status" != 'CANCELLED'
        AND NOT EXISTS (
          SELECT 1 FROM "Bill" WHERE "Bill"."diningSessionId" = $1
        )
@@ -155,6 +156,7 @@ async function listByBillId(billId) {
     `SELECT *
      FROM "Order"
      WHERE "diningSessionId" = $1
+       AND "status" != 'CANCELLED'
      ORDER BY "createdAt"`,
     [diningSessionId]
   );

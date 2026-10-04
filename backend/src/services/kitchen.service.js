@@ -7,7 +7,7 @@ const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const { getTimingMeta } = require('../utils/orderTiming');
 const { SOCKET_EVENTS } = require('../sockets/events');
-const { emitToKitchen, emitToTable, emitToSession } = require('../sockets/emitters');
+const { emitToKitchen, emitToOwner, emitToTable, emitToSession } = require('../sockets/emitters');
 
 // Server-side transition map — the ONLY legal kitchen moves.
 // PAID is owned by the payment flow; SERVED/PAID are terminal for kitchen.
@@ -187,6 +187,7 @@ async function changeOrderStatus({ restaurantId, orderId, newStatus, user }) {
       emitToSession(ticket.diningSession.sessionToken, SOCKET_EVENTS.ORDER_STATUS_CHANGED, payload);
     }
   });
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return ticket;
 }

@@ -330,6 +330,7 @@ async function createOrder({ sessionToken, items }) {
     diningSessionId: ticket.diningSessionId,
     status: ticket.status,
   });
+  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
   return ticket;
 }
 
