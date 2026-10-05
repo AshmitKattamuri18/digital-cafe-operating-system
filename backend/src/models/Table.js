@@ -19,11 +19,27 @@ async function listByRestaurant(restaurantId) {
 }
 
 async function updateStatus(id, status) {
-  const { rows } = await query(
-    'UPDATE tables SET status = $2 WHERE id = $1 RETURNING *',
-    [id, status]
+  if (status === 'OCCUPIED') {
+    const { rows } = await query(
+      `SELECT *
+       FROM public.occupy_table($1::uuid)`,
+      [id]
+    );
+    return rows[0] || null;
+  }
+
+  if (status === 'PAYMENT_PENDING') {
+    const { rows } = await query(
+      `SELECT *
+       FROM public.mark_table_payment_pending($1::uuid)`,
+      [id]
+    );
+    return rows[0] || null;
+  }
+
+  throw new Error(
+    `Direct table status transition is not allowed: ${status}`
   );
-  return rows[0] || null;
 }
 
 // Used by seeding / QR generation (Phase 3) to create the 20 tables.

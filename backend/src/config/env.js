@@ -17,6 +17,14 @@ const frontendOrigins = (process.env.CORS_ORIGIN || frontendBaseUrl)
   .filter(Boolean);
 
 const gstRate = Number(process.env.GST_RATE || 0.05);
+const cashfreeEnv = process.env.CASHFREE_ENV || 'sandbox';
+const cashfreeApiVersion =
+  process.env.CASHFREE_API_VERSION || '2025-01-01';
+const cashfreeBaseUrl =
+  process.env.CASHFREE_BASE_URL || 'https://sandbox.cashfree.com/pg';
+const cashfreeClientId = process.env.CASHFREE_CLIENT_ID;
+const cashfreeClientSecret = process.env.CASHFREE_CLIENT_SECRET;
+const cashfreeNotifyUrl = process.env.CASHFREE_NOTIFY_URL;
 const upiVpa = process.env.UPI_VPA || 'cafe@upi';
 const upiPayeeName = process.env.UPI_PAYEE_NAME || 'Digital Cafe';
 
@@ -29,6 +37,12 @@ module.exports = {
   frontendBaseUrl,
   frontendOrigins,
   gstRate,
+  cashfreeEnv,
+  cashfreeApiVersion,
+  cashfreeBaseUrl,
+  cashfreeClientId,
+  cashfreeClientSecret,
+  cashfreeNotifyUrl,
   upiVpa,
   upiPayeeName,
 

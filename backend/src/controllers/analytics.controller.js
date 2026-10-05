@@ -2,7 +2,7 @@
 // All endpoints are OWNER-only; restaurantId is always from req.user.
 
 const analyticsService = require('../services/analytics.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 async function getOverview(req, res) {
   const data = await analyticsService.getOverview({

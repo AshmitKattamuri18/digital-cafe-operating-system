@@ -38,9 +38,9 @@ const env = require('../config/env');
 const MAX_REGEN_ATTEMPTS = 5;
 
 /** Build the customer-facing URL — matches the active frontend OwnerQrPage. */
-function buildCustomerUrl(tableNumber) {
+function buildCustomerUrl(qrToken) {
   const base = (env.frontendBaseUrl || '').replace(/\/+$/, '');
-  return `${base}/customer/menu?table=${tableNumber}`;
+  return `${base}/customer/menu?qr=${encodeURIComponent(qrToken)}`;
 }
 
 /** Generate a fresh opaque QR token using the project's existing scheme. */
@@ -55,9 +55,7 @@ function toQrPayload(table) {
     tableNumber: table.tableNumber,
     status: table.status,
     qrToken: table.qrToken,
-    // The customerUrl reflects the ACTUAL physical QR payload (tableNumber),
-    // not the backend qrToken. See the ARCHITECTURAL NOTE above.
-    customerUrl: buildCustomerUrl(table.tableNumber),
+    customerUrl: buildCustomerUrl(table.qrToken),
   };
 }
 

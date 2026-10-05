@@ -21,6 +21,11 @@ const customerController = require('../controllers/customer.controller');
 
 const router = Router();
 
+router.get(
+  '/tables',
+  asyncHandler(customerController.listAvailableTables)
+);
+
 router.post(
   '/session',
   customerLimiter,

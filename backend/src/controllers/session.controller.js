@@ -45,37 +45,8 @@ async function getById(req, res, next) {
   }
 }
 
-async function close(req, res, next) {
-  try {
-    const data = await sessionService.closeSession(req.params.id);
-
-    return successResponse(
-      res,
-      {
-        message: data.alreadyClosed
-          ? 'Session already closed'
-          : 'Session closed successfully',
-        data,
-      },
-      200
-    );
-  } catch (err) {
-    if (err instanceof sessionService.AppError) {
-      return res.status(err.statusCode).json({
-        success: false,
-        error: {
-          code: err.code,
-          message: err.message,
-        },
-      });
-    }
-
-    return next(err);
-  }
-}
 
 module.exports = {
   getCurrent,
   getById,
-  close,
 };

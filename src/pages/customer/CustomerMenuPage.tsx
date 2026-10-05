@@ -2,7 +2,7 @@ import { useMemo, useEffect, useState } from "react";
 import { Coffee, SearchX, TriangleAlert } from "lucide-react";
 import type { MenuItem } from "../../types";
 import { restaurant } from "../../data/restaurant";
-import { useTableContext } from "../../hooks/useTableContext";
+import { useCustomerSession } from "../../hooks/useCustomerSession";
 import { useCustomerMenu } from "../../hooks/useCustomerMenu";
 import { ALL_CATEGORIES, MenuCategoryNav } from "../../components/customer/MenuCategoryNav";
 import { MenuSearch } from "../../components/customer/MenuSearch";
@@ -23,7 +23,11 @@ const matchesDiet = (item: MenuItem, diet: DietFilterValue): boolean => {
 /* Phase 2 customer menu: mock data → search → category → diet → grid.
    Cart / ordering arrive in later phases; this page stays read-only. */
 export function CustomerMenuPage() {
-  const { tableDisplay } = useTableContext();
+  const { session } = useCustomerSession();
+  const tableDisplay =
+    session?.tableNumber
+      ? String(session.tableNumber).padStart(2, "0")
+      : null;
   const { categories: apiCategories, items: apiItems, loading: apiLoading, error: apiError, refetch } = useCustomerMenu();
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [query, setQuery] = useState("");

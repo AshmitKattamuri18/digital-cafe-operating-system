@@ -72,10 +72,6 @@ export function CustomerReceiptPage() {
         setStatus('no_bill');
         return;
       }
-      if (runningBill.bill.status !== 'PAID') {
-        setStatus('unpaid');
-        return;
-      }
       try {
         const paidAt = runningBill.bill.paidAt ? new Date(runningBill.bill.paidAt).toISOString() : null;
         const billInfo: BillInfo = {
@@ -94,10 +90,12 @@ export function CustomerReceiptPage() {
           const paymentRes = await get<{
             success: boolean;
             message: string;
-            paymentStatus: string;
-            paymentId?: string;
-            transactionId?: string;
-          }>(`/api/payments/status/${encodeURIComponent(session.sessionToken)}`);
+            paymentStatus: string | null;
+            paymentId?: string | null;
+            transactionId?: string | null;
+          }>(
+            `/api/payment/session/${encodeURIComponent(session.sessionToken)}/status`
+          );
           if (paymentRes.success) {
             paymentStatus = paymentRes.paymentStatus;
             paymentId = paymentRes.paymentId ?? null;
@@ -185,7 +183,7 @@ export function CustomerReceiptPage() {
     );
   }
 
-  if (runningBill.bill.status !== 'PAID') {
+  if (status === 'unpaid') {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
         <div>
@@ -240,7 +238,7 @@ export function CustomerReceiptPage() {
               <span className="type-body">Status</span>
               <span className="type-body">
                 <span className="inline-flex items-center rounded-full bg-success px-3 py-1 text-xs font-semibold text-white">
-                  {paymentStatus === 'PAID' ? 'Paid' : paymentStatus ?? 'Unknown'}
+                  {paymentStatus === 'SUCCESSFUL' ? 'Paid' : paymentStatus ?? 'Unknown'}
                 </span>
               </span>
             </div>

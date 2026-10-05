@@ -22,21 +22,14 @@ const paymentIdBody = z.object({
 
 const initiateBodySchema = z
   .object({
-    method: z
-      .enum(['UPI', 'CARD', 'CASH'])
-      .optional()
-      .default('UPI'),
-  })
-  .strict();
+    method: z.enum(['UPI', 'CARD', 'CASH']).optional(),
 
-const verifyBodySchema = z
-  .object({
-    paymentId: z.string().uuid('Invalid payment id'),
-    transactionId: z
+    customerPhone: z
       .string()
-      .min(1, 'transactionId cannot be empty')
-      .max(100, 'transactionId is too long')
+      .regex(/^[6-9]\d{9}$/, 'Invalid Indian mobile number')
       .optional(),
+
+    providerReference: z.string().max(200).optional(),
   })
   .strict();
 
@@ -51,7 +44,6 @@ module.exports = {
   billIdParam,
   paymentIdBody,
   initiateBodySchema,
-  verifyBodySchema,
   cancelBodySchema,
   failBodySchema,
 };

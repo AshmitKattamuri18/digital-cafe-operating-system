@@ -1,6 +1,6 @@
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 const validate = require('../middleware/validate');
-const { listTablesQuerySchema, tableIdParamSchema, updateTableStatusSchema } = require('../validators/table.validator');
+const { listTablesQuerySchema, tableIdParamSchema } = require('../validators/table.validator');
 const staffService = require('../services/table.staff.service');
 
 // ---------------------------------------------------------------------------
@@ -22,19 +22,9 @@ async function getTable(req, res) {
   return successResponse(res, { table });
 }
 
-// ---------------------------------------------------------------------------
-// PATCH /api/tables/:id/status — manual staff status update with strict invariants
-// ---------------------------------------------------------------------------
 
-async function updateTableStatus(req, res) {
-  const { id } = req.validated.params;
-  const { status } = req.validated.body;
-  const result = await staffService.updateTableStatus(id, req.user.restaurantId, status);
-  return successResponse(res, { table: result, message: 'Table status updated.' });
-}
 
 module.exports = {
   listTables,
   getTable,
-  updateTableStatus,
 };

@@ -5,7 +5,8 @@ const staffController = require('../controllers/table.staff.controller');
 const requireAuth = require('../middleware/requireAuth');
 const requireRole = require('../middleware/auth').requireRole;
 const validate = require('../middleware/validate');
-const { updateTableStatusSchema, tableIdParamSchema } = require('../validators/table.validator');
+const { tableIdParamSchema } = require('../validators/table.validator');
+
 
 // Staff: list all tables (OWNER + KITCHEN)
 router.get('/', requireAuth, requireRole('OWNER', 'KITCHEN'), staffController.listTables);
@@ -21,14 +22,7 @@ router.get(
   staffController.getTable
 );
 
-// Staff: manual status update (OWNER + KITCHEN)
-router.patch(
-  '/:id/status',
-  requireAuth,
-  requireRole('OWNER', 'KITCHEN'),
-  validate({ params: tableIdParamSchema, body: updateTableStatusSchema }),
-  staffController.updateTableStatus
-);
+
 
 // Public: resolve table by QR token (customer flow — no auth)
 router.get('/:qrToken', tableController.resolveTable);

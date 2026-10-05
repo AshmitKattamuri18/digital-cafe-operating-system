@@ -382,7 +382,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             items: payload.order.items.map((item) => ({
               id: item.id,
               menuItemId: item.menuItemId,
-              name: item.name,
+              name: item.name || state.lines.find((line) => line.menuItemId === item.menuItemId)?.name || 'Unknown item',
               unitPrice: item.unitPrice,
               quantity: item.quantity,
               notes: item.notes || "",

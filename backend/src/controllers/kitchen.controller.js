@@ -1,7 +1,7 @@
 // Kitchen HTTP layer — thin, delegates to kitchen.service.js.
 
 const kitchenService = require('../services/kitchen.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 async function listOrders(req, res) {
   const orders = await kitchenService.listOrders({

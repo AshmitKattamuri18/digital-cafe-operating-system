@@ -6,8 +6,17 @@ import { SOCKET_EVENTS } from './socketEvents';
 import { normaliseOrderStatus } from '../lib/orders';
 import type { Order } from '../types';
 
+interface CustomerBilling {
+  status: string;
+  paymentStatus: string | null;
+  billId: string;
+  billNumber: string;
+  paidAt: string | null;
+}
+
 interface UseCustomerOrdersResult {
   orders: Order[];
+  billing: CustomerBilling | null;
   loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
@@ -24,8 +33,8 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
   const { session } = useCustomerSession();
   const sessionToken = session?.sessionToken;
   const { socket, on, off } = useSocket();
-
   const [orders, setOrders] = React.useState<Order[]>([]);
+  const [billing, setBilling] = React.useState<CustomerBilling | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -33,6 +42,7 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
   React.useEffect(() => {
     if (!sessionToken) {
       setOrders([]);
+      setBilling(null);
       setError(null);
       return;
     }
@@ -45,12 +55,19 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
       success: boolean;
       message: string;
       orders: Order[];
+      billing: CustomerBilling | null;
       count: number;
     }>(`/api/customer/orders?sessionToken=${encodeURIComponent(sessionToken)}`)
       .then((res) => {
         if (cancelled) return;
         if (res.success && Array.isArray(res.orders)) {
           setOrders(res.orders);
+          setBilling(res.billing ?? null);
+        } if (res.success && Array.isArray(res.orders)) {
+          setOrders(res.orders);
+        } else if (res.message === 'Dining session not found.') {
+          setOrders([]);
+          setError(null);
         } else {
           setError(res.message ?? 'Could not load orders.');
           setOrders([]);
@@ -116,6 +133,7 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
   const refetch = React.useCallback(async () => {
     if (!sessionToken) {
       setOrders([]);
+      setBilling(null);
       return;
     }
 
@@ -132,6 +150,9 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
 
       if (res.success && Array.isArray(res.orders)) {
         setOrders(res.orders);
+      } else if (res.message === 'Dining session not found.') {
+        setOrders([]);
+        setError(null);
       } else {
         setError(res.message ?? 'Could not load orders.');
         setOrders([]);
@@ -148,5 +169,5 @@ export function useCustomerOrders(): UseCustomerOrdersResult {
     }
   }, [sessionToken]);
 
-  return { orders, loading, error, refetch };
+  return { orders, billing, loading, error, refetch };
 }

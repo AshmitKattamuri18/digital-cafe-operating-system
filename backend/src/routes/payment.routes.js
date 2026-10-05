@@ -11,7 +11,6 @@ const {
   paymentRouteIdParam,
   billIdParam,
   initiateBodySchema,
-  verifyBodySchema,
   cancelBodySchema,
   failBodySchema,
 } = require('../validators/payment.validator');
@@ -35,19 +34,18 @@ router.post(
 );
 
 // ---------------------------------------------------------
-// Customer: verify payment
-// POST /api/payment/session/:sessionId/verify
+// Customer: get payment status
+// GET /api/payment/session/:sessionId/status
 // ---------------------------------------------------------
-
-router.post(
-  '/session/:sessionId/verify',
+router.get(
+  '/session/:sessionId/status',
   validate({
     params: sessionIdParam,
-    body: verifyBodySchema,
   }),
-  asyncHandler(paymentController.verifyPayment)
+  asyncHandler(paymentController.getPaymentStatus)
 );
 
+// ---------------------------------------------------------
 // ---------------------------------------------------------
 // Customer: cancel payment
 // POST /api/payment/session/:sessionId/cancel/:paymentId

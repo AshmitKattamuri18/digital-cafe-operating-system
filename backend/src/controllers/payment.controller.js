@@ -1,45 +1,44 @@
 const paymentService = require('../services/payment.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 // Customer: initiate payment
 async function initiatePayment(req, res) {
   const result = await paymentService.initiatePayment({
     sessionId: req.params.sessionId,
     method: req.body.method,
+    customerPhone: req.body.customerPhone,
   });
 
-  return successResponse(
-    res,
-    {
-      message: 'Payment initiated',
-      payment: result.payment,
-      bill: result.bill,
-      upi: result.upi,
-    },
-    201
-  );
+  return successResponse(res, {
+    message: 'Payment initiated',
+    payment: result.payment,
+    bill: result.bill,
+    upi: result.upi,
+    cashfree: result.cashfree,
+  }, 201);
 }
 
-// Customer: verify payment
-async function verifyPayment(req, res) {
-  const result = await paymentService.verifyPayment({
+// Customer: get payment status
+
+async function getPaymentStatus(req, res) {
+  const result = await paymentService.getPaymentStatus({
     sessionId: req.params.sessionId,
-    paymentId: req.body.paymentId,
-    transactionId: req.body.transactionId,
   });
 
   return successResponse(
     res,
     {
-      message: result.alreadySuccessful
-        ? 'Payment already verified'
-        : 'Payment verified successfully',
+      message: 'Payment status',
+      paymentStatus: result.payment?.status ?? null,
+      paymentId: result.payment?.id ?? null,
+      transactionId: result.payment?.transaction_id ?? null,
       payment: result.payment,
       bill: result.bill,
     },
     200
   );
 }
+
 
 // Customer: cancel payment
 async function cancelPayment(req, res) {
@@ -120,7 +119,7 @@ async function getPayment(req, res) {
 
 module.exports = {
   initiatePayment,
-  verifyPayment,
+  getPaymentStatus,
   cancelPayment,
   failPayment,
   getPaymentByBill,

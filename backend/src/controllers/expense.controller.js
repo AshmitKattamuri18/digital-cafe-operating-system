@@ -1,7 +1,7 @@
 // Owner expense management HTTP layer — thin, delegates to expense.service.js.
 
 const expenseService = require('../services/expense.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 const { emitToOwner } = require('../sockets/emitters');
 const { SOCKET_EVENTS } = require('../sockets/events');
 

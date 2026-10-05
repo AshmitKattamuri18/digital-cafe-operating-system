@@ -22,6 +22,7 @@ export function ReceiptView({ receipt }: { receipt: ReceiptViewProps["receipt"] 
       <div className="flex flex-col items-center gap-1 border-b-2 border-dashed border-border px-5 py-6 text-center">
         <p className="font-display text-xl font-semibold">{restaurant.name}</p>
         <p className="type-caption">{restaurant.address}</p>
+        <p className="type-caption">GSTIN: {restaurant.GSTIN}</p>
         <p className="type-caption">{restaurant.phone}</p>
         <p className="type-status mt-3 rounded-full bg-success px-5 py-1.5 text-white">PAID</p>
       </div>

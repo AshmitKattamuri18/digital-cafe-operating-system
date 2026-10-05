@@ -3,7 +3,7 @@
 // Clients log out by discarding the stored token (see README).
 
 const authService = require('../services/auth.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 async function loginController(req, res) {
   const { email, password } = req.body;

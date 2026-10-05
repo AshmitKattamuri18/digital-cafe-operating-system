@@ -6,6 +6,10 @@ async function create({
   status,
   amount,
   transactionId = null,
+  cashfreeOrderId = null,
+  cashfreeCfOrderId = null,
+  cashfreePaymentSessionId = null,
+  cashfreePaymentId = null,
 }) {
   const { rows } = await query(
     `INSERT INTO payments (
@@ -13,9 +17,13 @@ async function create({
       method,
       status,
       amount,
-      transaction_id
+      transaction_id,
+      cashfree_order_id,
+      cashfree_cf_order_id,
+      cashfree_payment_session_id,
+      cashfree_payment_id
     )
-    VALUES ($1, $2, $3, $4, $5)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     RETURNING *`,
     [
       billId,
@@ -23,10 +31,41 @@ async function create({
       status,
       amount,
       transactionId,
+      cashfreeOrderId,
+      cashfreeCfOrderId,
+      cashfreePaymentSessionId,
+      cashfreePaymentId,
     ]
   );
 
   return rows[0];
+}
+
+async function attachCashfreeOrder(
+  id,
+  {
+    cashfreeOrderId,
+    cashfreeCfOrderId,
+    cashfreePaymentSessionId,
+  }
+) {
+  const { rows } = await query(
+    `UPDATE payments
+     SET
+       cashfree_order_id = $2,
+       cashfree_cf_order_id = $3,
+       cashfree_payment_session_id = $4
+     WHERE id = $1
+     RETURNING *`,
+    [
+      id,
+      cashfreeOrderId,
+      cashfreeCfOrderId,
+      cashfreePaymentSessionId,
+    ]
+  );
+
+  return rows[0] || null;
 }
 
 async function findById(id) {
@@ -50,6 +89,18 @@ async function findByBillId(billId) {
   );
 
   return rows;
+}
+
+async function findByCashfreeOrderId(cashfreeOrderId) {
+  const { rows } = await query(
+    `SELECT *
+     FROM payments
+     WHERE cashfree_order_id = $1
+     LIMIT 1`,
+    [cashfreeOrderId]
+  );
+
+  return rows[0] || null;
 }
 
 async function findLiveByBillId(billId) {
@@ -83,25 +134,40 @@ async function findPendingByBillId(billId) {
 async function updateStatus(
   id,
   status,
-  transactionId = null
+  transactionId = null,
+  cashfreePaymentId = null
 ) {
-  const { rows } = await query(
-    `UPDATE payments
-     SET
-       status = $2::payment_status,
-       transaction_id = COALESCE($3::varchar, transaction_id),
-       verified_at =
-         CASE
-           WHEN $2::payment_status = 'SUCCESSFUL'::payment_status
-           THEN NOW()
-           ELSE verified_at
-         END
-     WHERE id = $1
-     RETURNING *`,
-    [id, status, transactionId]
-  );
+  if (status === 'FAILED') {
+    const { rows } = await query(
+      `SELECT *
+       FROM public.fail_payment(
+         $1::uuid,
+         $2::varchar,
+         $3::varchar
+       )`,
+      [
+        id,
+        transactionId,
+        cashfreePaymentId,
+      ]
+    );
 
-  return rows[0] || null;
+    return rows[0] || null;
+  }
+
+  if (status === 'CANCELLED') {
+    const { rows } = await query(
+      `SELECT *
+       FROM public.cancel_payment($1::uuid)`,
+      [id]
+    );
+
+    return rows[0] || null;
+  }
+
+  throw new Error(
+    `Direct payment status transition is not allowed: ${status}`
+  );
 }
 
 async function listByBillId(billId) {
@@ -110,8 +176,10 @@ async function listByBillId(billId) {
 
 module.exports = {
   create,
+  attachCashfreeOrder,
   findById,
   findByBillId,
+  findByCashfreeOrderId,
   findLiveByBillId,
   findPendingByBillId,
   updateStatus,

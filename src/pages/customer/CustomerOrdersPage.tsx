@@ -23,7 +23,7 @@ export function CustomerOrdersPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { session } = useCustomerSession();
-  const { orders, loading, error, refetch } = useCustomerOrders();
+  const { orders, billing, loading, error, refetch } = useCustomerOrders();
 
   const selected: Order | null = orders.find((o) => o.id === selectedId) ?? null;
 
@@ -119,7 +119,7 @@ export function CustomerOrdersPage() {
               <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
                 <span className="type-caption">
                   {stageLabel(order.status)}
-                  {order.paymentStatus === "paid" ? " · Paid" : " · Unpaid"}
+                  {billing?.paymentStatus === "SUCCESSFUL" ? " · Paid" : " · Unpaid"}
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="type-price">{formatINR(order.total)}</span>

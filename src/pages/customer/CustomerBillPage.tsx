@@ -135,6 +135,7 @@ export function CustomerBillPage() {
               <div className="text-center">
                 <CardTitle className="font-display text-lg">{restaurant.name}</CardTitle>
                 <p className="type-caption mt-0.5">{restaurant.address}</p>
+                <p className="type-caption mt-0.5">GSTIN: {restaurant.GSTIN}</p>
                 <p className="type-caption mt-2 flex items-center justify-center gap-2">
                   {bill.finalized && bill.bill ? (
                     <>
@@ -223,7 +224,7 @@ export function CustomerBillPage() {
                   <ArrowRight className="mr-1 size-4" aria-hidden />
                   Suggest more items
                 </Link>
-                {bill.canFinalize && (
+                {(bill.canFinalize || bill.finalized) && (
                   <Link
                     to={`/customer/checkout${search}`}
                     className="flex h-12 items-center justify-center rounded-xl bg-espresso-700 text-[0.9375rem] font-semibold text-amber-50 hover:bg-espresso-800"

@@ -14,7 +14,8 @@ function buildUpiUri({
   });
 
   if (transactionId) {
-    params.set('tr', transactionId);
+    const qrTransactionId = transactionId.replace(/[^A-Za-z0-9]/g, '').slice(0, 35);
+    params.set('tr', qrTransactionId);
   }
 
   return `upi://pay?${params.toString()}`;
