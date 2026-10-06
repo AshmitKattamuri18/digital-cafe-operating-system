@@ -14,11 +14,6 @@ router.get(
   sessionController.getCurrent
 );
 
-router.post(
-  '/:id/close',
-  sessionController.close
-);
-
 router.get(
   '/:id',
   sessionController.getById

@@ -1,5 +1,5 @@
 const receiptService = require('../services/receipt.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 async function getPaidReceipt(req, res) {
   const result = await receiptService.getPaidReceipt(

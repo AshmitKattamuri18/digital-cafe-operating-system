@@ -1,7 +1,7 @@
 // QR Management HTTP layer — thin, delegates to qr.service.js.
 
 const qrService = require('../services/qr.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 const { emitToOwner } = require('../sockets/emitters');
 const { SOCKET_EVENTS } = require('../sockets/events');
 

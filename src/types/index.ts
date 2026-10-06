@@ -11,6 +11,8 @@ export interface Restaurant {
   openingHours: string;
   currency: "INR";
   taxRatePct: number;
+  /** GSTIN (Goods & Services Tax Identification Number) for billing. */
+  GSTIN?: string;
 }
 
 export type TableStatus = "available" | "occupied" | "reserved" | "needs_cleanup";

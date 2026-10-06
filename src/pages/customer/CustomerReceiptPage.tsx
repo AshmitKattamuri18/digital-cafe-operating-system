@@ -72,10 +72,6 @@ export function CustomerReceiptPage() {
         setStatus('no_bill');
         return;
       }
-      if (runningBill.bill.status !== 'PAID') {
-        setStatus('unpaid');
-        return;
-      }
       try {
         const paidAt = runningBill.bill.paidAt ? new Date(runningBill.bill.paidAt).toISOString() : null;
         const billInfo: BillInfo = {
@@ -94,17 +90,19 @@ export function CustomerReceiptPage() {
           const paymentRes = await get<{
             success: boolean;
             message: string;
-            paymentStatus: string;
-            paymentId?: string;
-            transactionId?: string;
-          }>(`/api/payment/session/${encodeURIComponent(session.sessionToken)}/status`);
+            paymentStatus: string | null;
+            paymentId?: string | null;
+            transactionId?: string | null;
+          }>(
+            `/api/payment/session/${encodeURIComponent(session.sessionToken)}/status`
+          );
           if (paymentRes.success) {
             paymentStatus = paymentRes.paymentStatus;
             paymentId = paymentRes.paymentId ?? null;
             transactionId = paymentRes.transactionId ?? null;
           }
         } catch {
-          // Status unavailable — leave paymentStatus untouched.
+          paymentStatus = 'UNKNOWN';
         }
 
         const orders: ReceiptData['orders'] = runningBill.orders.map((o) => ({
@@ -149,26 +147,7 @@ export function CustomerReceiptPage() {
     );
   }
 
-  if (!session) {
-    return (
-      <div className="flex min-h-[70vh] items-center justify-center">
-        <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
-      </div>
-    );
-  }
-
-  // If the bill is already PAID, the receipt is available regardless of
-  // session status (the session is closed by the backend after successful
-  // payment). Only block when the session is inactive AND there's no paid bill.
-  if (session.status !== 'ACTIVE' && !runningBill?.bill) {
-    return (
-      <div className="flex min-h-[70vh] items-center justify-center">
-        <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
-      </div>
-    );
-  }
-
-  if (session.status !== 'ACTIVE' && runningBill?.bill && runningBill.bill.status !== 'PAID') {
+  if (!session || session.status !== 'ACTIVE') {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
         <EmptyState icon={undefined} title="Receipt not available" message="Your dining session is not active or has ended." />
@@ -204,7 +183,7 @@ export function CustomerReceiptPage() {
     );
   }
 
-  if (runningBill.bill.status !== 'PAID') {
+  if (status === 'unpaid') {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
         <div>
@@ -259,7 +238,7 @@ export function CustomerReceiptPage() {
               <span className="type-body">Status</span>
               <span className="type-body">
                 <span className="inline-flex items-center rounded-full bg-success px-3 py-1 text-xs font-semibold text-white">
-                  {paymentStatus === 'PAID' ? 'Paid' : paymentStatus ?? 'Unknown'}
+                  {paymentStatus === 'SUCCESSFUL' ? 'Paid' : paymentStatus ?? 'Unknown'}
                 </span>
               </span>
             </div>

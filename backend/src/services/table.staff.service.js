@@ -52,55 +52,7 @@ async function getTableById(tableId, restaurantId) {
   return mapTableWithSession(table);
 }
 
-// ---------------------------------------------------------------------------
-// Update table status with session invariants
-// ---------------------------------------------------------------------------
 
-async function updateTableStatus(tableId, restaurantId, newStatus) {
-  const table = await prisma.table.findUnique({
-    where: { id: tableId, restaurantId },
-    include: {
-      diningSessions: {
-        where: { status: 'ACTIVE' },
-        take: 1,
-      },
-    },
-  });
-
-  if (!table) throw new AppError('Table not found.', 404);
-
-  const activeSession = table.diningSessions[0];
-
-  // Staff cannot manually fabricate occupancy — that must come from the
-  // customer session creation flow.
-  if (newStatus === 'OCCUPIED') {
-    throw new AppError(
-      'Cannot mark a table OCCUPIED manually. Use the customer QR/session flow to occupy a table.',
-      409,
-      { code: 'INVALID_STATUS_TRANSITION' }
-    );
-  }
-
-  // Staff cannot release a table while an active dining session exists.
-  if (newStatus === 'AVAILABLE' && activeSession) {
-    throw new AppError(
-      'Cannot release a table while an active dining session exists. Complete the session and payment first.',
-      409,
-      { code: 'ACTIVE_SESSION_EXISTS' }
-    );
-  }
-
-  const updated = await prisma.table.update({
-    where: { id: tableId },
-    data: { status: newStatus },
-  });
-
-  // Emit after successful persistence — socket failure must never roll back
-  // the DB write (same pattern as kitchen.service.js safeEmit).
-  emitTableStatusChanged(updated.id, updated.tableNumber, newStatus, activeSession ? activeSession.id : null);
-
-  return mapTableWithSession(updated);
-}
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -115,14 +67,14 @@ function mapTableWithSession(table) {
     qrToken: table.qrToken,
     activeSession: activeSession
       ? {
-          id: activeSession.id,
-          startedAt: activeSession.startedAt,
-          orderCount: activeSession.orders.length,
-          currentTotal: activeSession.orders.reduce(
-            (sum, o) => sum + Number(o.total),
-            0
-          ),
-        }
+        id: activeSession.id,
+        startedAt: activeSession.startedAt,
+        orderCount: activeSession.orders.length,
+        currentTotal: activeSession.orders.reduce(
+          (sum, o) => sum + Number(o.total),
+          0
+        ),
+      }
       : null,
   };
 }
@@ -143,5 +95,4 @@ function emitTableStatusChanged(tableId, tableNumber, status, diningSessionId) {
 module.exports = {
   listTables,
   getTableById,
-  updateTableStatus,
 };

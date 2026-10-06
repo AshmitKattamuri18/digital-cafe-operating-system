@@ -1,5 +1,9 @@
 const { z } = require('zod');
 
+const sessionIdParam = z.object({
+  sessionId: z.string().uuid('Invalid session id'),
+});
+
 const paymentIdParam = z.object({
   paymentId: z.string().uuid('Invalid payment id'),
 });
@@ -18,21 +22,14 @@ const paymentIdBody = z.object({
 
 const initiateBodySchema = z
   .object({
-    method: z
-      .enum(['UPI', 'CARD', 'CASH'])
-      .optional()
-      .default('UPI'),
-  })
-  .passthrough();
+    method: z.enum(['UPI', 'CARD', 'CASH']).optional(),
 
-const verifyBodySchema = z
-  .object({
-    paymentId: z.string().uuid('Invalid payment id'),
-    transactionId: z
+    customerPhone: z
       .string()
-      .min(1, 'transactionId cannot be empty')
-      .max(100, 'transactionId is too long')
+      .regex(/^[6-9]\d{9}$/, 'Invalid Indian mobile number')
       .optional(),
+
+    providerReference: z.string().max(200).optional(),
   })
   .strict();
 
@@ -40,18 +37,13 @@ const cancelBodySchema = z.object({}).strict();
 
 const failBodySchema = z.object({}).strict();
 
-const sessionTokenParam = z.object({
-  sessionToken: z.string().min(1, 'sessionToken is required').max(128, 'sessionToken too long'),
-});
-
 module.exports = {
+  sessionIdParam,
   paymentIdParam,
   paymentRouteIdParam,
   billIdParam,
-  sessionTokenParam,
   paymentIdBody,
   initiateBodySchema,
-  verifyBodySchema,
   cancelBodySchema,
   failBodySchema,
 };

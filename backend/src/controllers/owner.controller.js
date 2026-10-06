@@ -1,7 +1,7 @@
 // Owner dashboard HTTP layer — thin, delegates to owner.service.js.
 
 const ownerService = require('../services/owner.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
 
 // GET /api/owner/dashboard
 async function getDashboard(req, res) {

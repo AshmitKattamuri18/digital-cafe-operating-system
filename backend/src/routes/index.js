@@ -18,6 +18,7 @@ const ownerRoutes = require('./owner.routes');
 const expenseRoutes = require('./expense.routes');
 const analyticsRoutes = require('./analytics.routes');
 const qrRoutes = require('./qr.routes');
+const cashfreeWebhookRoutes = require('./cashfree.webhook.routes');
 
 const router = Router();
 
@@ -45,5 +46,6 @@ router.use('/expense', expenseRoutes);
 router.use('/analytics', analyticsRoutes);
 router.use('/owner/analytics', analyticsRoutes);
 router.use('/qr', qrRoutes);
+router.use('/cashfree/webhook', cashfreeWebhookRoutes);
 
 module.exports = router;

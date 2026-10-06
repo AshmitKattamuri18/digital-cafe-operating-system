@@ -3,7 +3,16 @@
 // ownership check happens inside customer.service.js.
 
 const customerService = require('../services/customer.service');
-const { successResponse } = require('../utils/ApiResponse');
+const { successResponse } = require('../utils/apiResponse');
+
+async function listAvailableTables(req, res) {
+  const tables = await customerService.listAvailableTables();
+  return successResponse(res, {
+    message: 'Available tables',
+    tables,
+    count: tables.length,
+  });
+}
 
 async function startSession(req, res) {
   const { created, session } = await customerService.startSession(req.body);
@@ -27,8 +36,16 @@ async function createOrder(req, res) {
 }
 
 async function listOrders(req, res) {
-  const orders = await customerService.listSessionOrders(req.query.sessionToken);
-  return successResponse(res, { message: 'Session orders', orders, count: orders.length });
+  const { orders, billing } = await customerService.listSessionOrders(
+    req.query.sessionToken
+  );
+
+  return successResponse(res, {
+    message: 'Session orders',
+    orders,
+    billing,
+    count: orders.length,
+  });
 }
 
 async function getOrder(req, res) {
@@ -47,4 +64,4 @@ async function listWaiterRequests(req, res) {
   return successResponse(res, { message: 'Session waiter requests', requests, count: requests.length });
 }
 
-module.exports = { startSession, getSession, getMenu, createOrder, listOrders, getOrder, createWaiterRequest, listWaiterRequests };
+module.exports = { listAvailableTables, startSession, getSession, getMenu, createOrder, listOrders, getOrder, createWaiterRequest, listWaiterRequests };

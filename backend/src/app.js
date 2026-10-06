@@ -19,7 +19,7 @@ function createApp() {
   // Cross-origin access for the customer/kitchen/owner frontends
   app.use(
     cors({
-      origin: env.frontendOrigins,
+      origin: env.frontendOrigins.includes('*') ? true : env.frontendOrigins,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     })
@@ -28,12 +28,18 @@ function createApp() {
   // Request logging (dev format locally, combined in production)
   app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
-  // JSON bodies with a sane size cap
+  // Cashfree webhook must receive the raw request body
+  // so its signature can be verified exactly as Cashfree sent it.
+  app.use(
+    '/api/cashfree/webhook',
+    express.raw({ type: 'application/json', limit: '1mb' })
+  );
+
+  // Normal JSON bodies for all other APIs
   app.use(express.json({ limit: '1mb' }));
 
   // All API routes under /api
   app.use('/api', apiRoutes);
-
   // 404 for unknown routes + centralised error responses (both { success: false })
   app.use(notFoundHandler);
   app.use(errorHandler);

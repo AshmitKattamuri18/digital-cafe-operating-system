@@ -10,9 +10,7 @@ const {
   paymentIdParam,
   paymentRouteIdParam,
   billIdParam,
-  sessionTokenParam,
   initiateBodySchema,
-  verifyBodySchema,
   cancelBodySchema,
   failBodySchema,
 } = require('../validators/payment.validator');
@@ -23,41 +21,40 @@ const router = Router();
 
 // ---------------------------------------------------------
 // Customer: initiate payment
-// POST /api/payment/session/:sessionToken
+// POST /api/payment/session/:sessionId
 // ---------------------------------------------------------
 
 router.post(
-  '/session/:sessionToken',
+  '/session/:sessionId',
   validate({
-    params: sessionTokenParam,
+    params: sessionIdParam,
     body: initiateBodySchema,
   }),
   asyncHandler(paymentController.initiatePayment)
 );
 
 // ---------------------------------------------------------
-// Customer: verify payment
-// POST /api/payment/session/:sessionToken/verify
+// Customer: get payment status
+// GET /api/payment/session/:sessionId/status
 // ---------------------------------------------------------
-
-router.post(
-  '/session/:sessionToken/verify',
+router.get(
+  '/session/:sessionId/status',
   validate({
-    params: sessionTokenParam,
-    body: verifyBodySchema,
+    params: sessionIdParam,
   }),
-  asyncHandler(paymentController.verifyPayment)
+  asyncHandler(paymentController.getPaymentStatus)
 );
 
 // ---------------------------------------------------------
+// ---------------------------------------------------------
 // Customer: cancel payment
-// POST /api/payment/session/:sessionToken/cancel/:paymentId
+// POST /api/payment/session/:sessionId/cancel/:paymentId
 // ---------------------------------------------------------
 
-const cancelParams = sessionTokenParam.merge(paymentIdParam);
+const cancelParams = sessionIdParam.merge(paymentIdParam);
 
 router.post(
-  '/session/:sessionToken/cancel/:paymentId',
+  '/session/:sessionId/cancel/:paymentId',
   validate({
     params: cancelParams,
     body: cancelBodySchema,
@@ -67,13 +64,13 @@ router.post(
 
 // ---------------------------------------------------------
 // Customer: mark payment failed
-// POST /api/payment/session/:sessionToken/fail/:paymentId
+// POST /api/payment/session/:sessionId/fail/:paymentId
 // ---------------------------------------------------------
 
-const failParams = sessionTokenParam.merge(paymentIdParam);
+const failParams = sessionIdParam.merge(paymentIdParam);
 
 router.post(
-  '/session/:sessionToken/fail/:paymentId',
+  '/session/:sessionId/fail/:paymentId',
   validate({
     params: failParams,
     body: failBodySchema,
@@ -110,18 +107,4 @@ router.get(
   }),
   asyncHandler(paymentController.getPayment)
 );
-
-// ---------------------------------------------------------
-// Customer: get payment status by session token
-// GET /api/payment/session/:sessionToken/status
-// ---------------------------------------------------------
-
-router.get(
-  '/session/:sessionToken/status',
-  validate({
-    params: sessionTokenParam,
-  }),
-  asyncHandler(paymentController.getPaymentStatusBySession)
-);
-
 module.exports = router;

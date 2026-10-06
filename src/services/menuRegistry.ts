@@ -131,6 +131,17 @@ export function categoryItemCount(categoryId: string): number {
   return state.items.filter((m) => m.categoryId === categoryId && !m.archived).length;
 }
 
+export function replaceMenuRegistry(items: MenuItem[], categories: MenuCategory[]): void {
+  state = {
+    items: items.map((item) => ({ ...item })),
+    categories: categories.map((category) => ({
+      ...category,
+      isActive: category.isActive ?? true,
+    })),
+  };
+  persist();
+}
+
 export function resetMenuRegistry(): void {
   try {
     window.localStorage.removeItem(KEY);

@@ -1,56 +1,37 @@
 const paymentService = require('../services/payment.service');
-const { successResponse } = require('../utils/ApiResponse');
-const { emitToOwner, emitToSession } = require('../sockets/emitters');
-const { SOCKET_EVENTS } = require('../sockets/events');
+const { successResponse } = require('../utils/apiResponse');
 
 // Customer: initiate payment
 async function initiatePayment(req, res) {
   const result = await paymentService.initiatePayment({
-    sessionToken: req.params.sessionToken,
+    sessionId: req.params.sessionId,
     method: req.body.method,
+    customerPhone: req.body.customerPhone,
   });
 
-  return successResponse(
-    res,
-    {
-      message: 'Payment initiated',
-      payment: result.payment,
-      bill: result.bill,
-      upi: result.upi,
-    },
-    201
-  );
+  return successResponse(res, {
+    message: 'Payment initiated',
+    payment: result.payment,
+    bill: result.bill,
+    upi: result.upi,
+    cashfree: result.cashfree,
+  }, 201);
 }
 
-// Customer: verify payment
-async function verifyPayment(req, res) {
-  const result = await paymentService.verifyPayment({
-    sessionToken: req.params.sessionToken,
-    paymentId: req.body.paymentId,
-    transactionId: req.body.transactionId,
+// Customer: get payment status
+
+async function getPaymentStatus(req, res) {
+  const result = await paymentService.getPaymentStatus({
+    sessionId: req.params.sessionId,
   });
-
-  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
-
-  // Realtime: notify the customer session that payment has been verified.
-  // The frontend CustomerPaymentPage listens on payment:verified and
-  // transitions toward the receipt page. emitToSession is called AFTER
-  // the service returns, which is after the Phase 13D transaction
-  // (payment SUCCESSFUL + table AVAILABLE + session CLOSED) has committed.
-  if (!result.alreadySuccessful) {
-    emitToSession(
-      req.params.sessionToken,
-      SOCKET_EVENTS.PAYMENT_VERIFIED,
-      { sessionToken: req.params.sessionToken }
-    );
-  }
 
   return successResponse(
     res,
     {
-      message: result.alreadySuccessful
-        ? 'Payment already verified'
-        : 'Payment verified successfully',
+      message: 'Payment status',
+      paymentStatus: result.payment?.status ?? null,
+      paymentId: result.payment?.id ?? null,
+      transactionId: result.payment?.transaction_id ?? null,
       payment: result.payment,
       bill: result.bill,
     },
@@ -58,14 +39,13 @@ async function verifyPayment(req, res) {
   );
 }
 
+
 // Customer: cancel payment
 async function cancelPayment(req, res) {
   const result = await paymentService.cancelPayment({
-    sessionToken: req.params.sessionToken,
+    sessionId: req.params.sessionId,
     paymentId: req.params.paymentId,
   });
-
-  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
@@ -82,11 +62,9 @@ async function cancelPayment(req, res) {
 // Customer: fail payment
 async function failPayment(req, res) {
   const result = await paymentService.failPayment({
-    sessionToken: req.params.sessionToken,
+    sessionId: req.params.sessionId,
     paymentId: req.params.paymentId,
   });
-
-  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
   return successResponse(
     res,
@@ -139,28 +117,11 @@ async function getPayment(req, res) {
   );
 }
 
-// Customer: get payment status by session token
-async function getPaymentStatusBySession(req, res) {
-  const result = await paymentService.getPaymentStatusBySession(
-    req.params.sessionToken
-  );
-
-  return successResponse(
-    res,
-    {
-      message: 'Payment status',
-      ...result,
-    },
-    200
-  );
-}
-
 module.exports = {
   initiatePayment,
-  verifyPayment,
+  getPaymentStatus,
   cancelPayment,
   failPayment,
   getPaymentByBill,
   getPayment,
-  getPaymentStatusBySession,
 };

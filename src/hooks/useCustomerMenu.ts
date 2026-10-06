@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { MenuCategory, MenuItem } from '../types';
 import { get, isApiError } from '../lib/api';
+import { replaceMenuRegistry } from '../services/menuRegistry';
 
 // Backend response shapes (mirror of GET /api/customer/menu)
 interface BackendMenuItem {
@@ -67,8 +68,12 @@ export function useCustomerMenu() {
     setError(null);
     try {
       const res = await get<MenuResponse>('/api/customer/menu');
-      setCategories(res.categories.map(toMenuCategory));
-      setItems(res.categories.flatMap(c => c.items.map(i => toMenuItem(i, c.id))));
+      const nextCategories = res.categories.map(toMenuCategory);
+      const nextItems = res.categories.flatMap(c => c.items.map(i => toMenuItem(i, c.id)));
+
+      setCategories(nextCategories);
+      setItems(nextItems);
+      replaceMenuRegistry(nextItems, nextCategories);
     } catch (err) {
       if (isApiError(err)) {
         setError(err.message);

@@ -1,421 +1,552 @@
-// Customer dining flow: QR/table context -> session -> menu -> secure order.
-// Everything ownership-related is derived server-side from the validated
-// sessionToken. The client is never trusted for prices, totals, statuses,
-// restaurant/table ids, or history. Money is computed in integer paise so the
-// 5% GST rounding matches the frontend (Math.round) exactly.
+const { randomUUID } = require('crypto');
 
-const { randomUUID } = require('node:crypto');
-const prisma = require('../config/db');
+const { query } = require('../config/database');
 const AppError = require('../utils/AppError');
-const { GST_RATE_PCT, MAX_QTY_PER_ITEM } = require('../config/constants');
+const {
+  GST_RATE_PCT,
+  MAX_QTY_PER_ITEM,
+} = require('../config/constants');
 const { getTimingMeta } = require('../utils/orderTiming');
+const { OrderStatus, TableStatus } = require('../utils/enums');
+
+const Restaurant = require('../models/Restaurant');
+const Table = require('../models/Table');
+const DiningSession = require('../models/DiningSession');
+const MenuCategory = require('../models/MenuCategory');
+const MenuItem = require('../models/MenuItem');
+const Order = require('../models/Order');
+const OrderItem = require('../models/OrderItem');
+const OrderStatusHistory = require('../models/OrderStatusHistory');
+const Bill = require('../models/Bill');
+const Payment = require('../models/Payment');
+
 const { notifyNewOrder } = require('./kitchen.service');
-const { SOCKET_EVENTS } = require('../sockets/events');
-const { emitToKitchen, emitToOwner, emitToTable } = require('../sockets/emitters');
 
 let cachedRestaurant = null;
+
 async function getRestaurant() {
-  if (!cachedRestaurant) {
-    cachedRestaurant = await prisma.restaurant.findFirst();
-    if (!cachedRestaurant) throw new AppError('Café is not configured.', 500);
+  if (cachedRestaurant) return cachedRestaurant;
+
+  const restaurant = await Restaurant.findFirst();
+
+  if (!restaurant) {
+    throw new AppError('Restaurant not found.', 404);
   }
-  return cachedRestaurant;
+
+  cachedRestaurant = restaurant;
+  return restaurant;
 }
 
-const toPaise = (decimal) => Math.round(Number(decimal) * 100);
-const paiseToRupees = (paise) => paise / 100;
-
-function makeOrderNumber() {
-  const d = new Date();
-  const ymd =
-    String(d.getFullYear()).slice(2) +
-    String(d.getMonth() + 1).padStart(2, '0') +
-    String(d.getDate()).padStart(2, '0');
-  return `ORD-${ymd}-${randomUUID().replace(/-/g, '').slice(0, 4).toUpperCase()}`;
+function toNumber(value) {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
-// --- session helpers -------------------------------------------------------
-
-function toSessionPayload(session) {
+function toSessionPayload(session, table) {
   return {
-    sessionToken: session.sessionToken,
-    status: session.status,
-    table: session.table
-      ? { id: session.table.id, tableNumber: session.table.tableNumber, status: session.table.status }
-      : null,
-    startedAt: session.startedAt,
-    completedAt: session.completedAt,
+    id: session.id,
+    sessionToken: session.id,
+    status: session.is_active ? 'ACTIVE' : 'CLOSED',
+    table: {
+      id: table.id,
+      tableNumber: table.table_number,
+      status: table.status,
+    },
+    startedAt: session.opened_at,
+    completedAt: session.closed_at,
   };
 }
 
 async function resolveTable({ qrToken, tableNumber }) {
   const restaurant = await getRestaurant();
-  const table = await prisma.table.findFirst({
-    where: {
-      restaurantId: restaurant.id,
-      ...(qrToken ? { qrToken } : { tableNumber }),
-    },
-  });
-  if (!table) throw new AppError('Table not found.', 404);
-  return { restaurant, table };
+
+  if (qrToken) {
+    const table = await Table.findByQrToken(qrToken);
+
+    if (!table || table.restaurant_id !== restaurant.id) {
+      throw new AppError('Invalid QR code.', 404);
+    }
+
+    return table;
+  }
+
+  if (tableNumber != null) {
+    const tables = await Table.listByRestaurant(restaurant.id);
+
+    const table = tables.find(
+      (item) => Number(item.table_number) === Number(tableNumber)
+    );
+
+    if (!table) {
+      throw new AppError('Table not found.', 404);
+    }
+
+    return table;
+  }
+
+  throw new AppError('qrToken or tableNumber is required.', 400);
+}
+
+async function listAvailableTables() {
+  const restaurant = await getRestaurant();
+  const tables = await Table.listByRestaurant(restaurant.id);
+
+  return tables
+    .filter((table) => String(table.status).toUpperCase() === 'AVAILABLE')
+    .map((table) => ({
+      tableNumber: table.table_number,
+      status: table.status,
+    }));
 }
 
 async function startSession({ qrToken, tableNumber }) {
-  const { table } = await resolveTable({ qrToken, tableNumber });
+  const restaurant = await getRestaurant();
+  const table = await resolveTable({ qrToken, tableNumber });
 
-  // Atomic: create session and mark table OCCUPIED together.
-  // If either fails, neither change persists.
-  // Note: we must refetch the table after updating it — Prisma does not
-  // refresh included relations after mutations inside a transaction, so
-  // session.table would be stale and show AVAILABLE instead of OCCUPIED.
-  const { session, isNew } = await prisma.$transaction(async (tx) => {
-    const existing = await tx.diningSession.findFirst({
-      where: { tableId: table.id, status: 'ACTIVE' },
-      include: { table: true },
-      orderBy: { startedAt: 'desc' },
-    });
-    if (existing) return { session: existing, isNew: false };
-
-    const created = await tx.diningSession.create({
-      data: {
-        restaurantId: table.restaurantId,
-        tableId: table.id,
-        sessionToken: randomUUID(),
-        status: 'ACTIVE',
-      },
-      include: { table: true },
-    });
-
-    await tx.table.update({
-      where: { id: table.id },
-      data: { status: 'OCCUPIED' },
-    });
-
-    // Refetch table so the returned session.table shows current OCCUPIED status
-    const updatedTable = await tx.table.findUnique({ where: { id: table.id } });
-
-    return { session: { ...created, table: updatedTable }, isNew: true };
-  });
-
-  // Emit table-status change after persistence — kitchen + owner staff
-  // receive real-time updates so the dashboard reflects occupancy immediately.
-  try {
-    emitToKitchen(SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
-      tableId: table.id,
-      tableNumber: table.tableNumber,
-      status: 'OCCUPIED',
-      diningSessionId: session.id,
-    });
-    emitToOwner(SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
-      tableId: table.id,
-      tableNumber: table.tableNumber,
-      status: 'OCCUPIED',
-      diningSessionId: session.id,
-    });
-    emitToTable(table.id, SOCKET_EVENTS.TABLE_STATUS_CHANGED, {
-      tableId: table.id,
-      tableNumber: table.tableNumber,
-      status: 'OCCUPIED',
-      diningSessionId: session.id,
-    });
-  } catch (err) {
-    console.error('[socket emit] table status changed (session start):', err.message);
+  if (table.restaurant_id !== restaurant.id) {
+    throw new AppError('Table does not belong to this restaurant.', 403);
   }
 
-  return { created: isNew, session: toSessionPayload(session) };
+  const existing = await DiningSession.findActiveByTable(table.id);
+
+  if (existing) {
+    const currentTable = await Table.findById(table.id);
+
+    return {
+      created: false,
+      session: toSessionPayload(existing, currentTable || table),
+    };
+  }
+
+  const session = await DiningSession.create({
+    restaurantId: restaurant.id,
+    tableId: table.id,
+  });
+
+  try {
+    await Table.updateStatus(table.id, TableStatus.OCCUPIED);
+  } catch (error) {
+    // Best-effort cleanup if table status update fails.
+    try {
+      await DiningSession.close(session.id);
+    } catch (_) {
+      // Ignore cleanup error and preserve the original failure.
+    }
+    throw error;
+  }
+
+  const updatedTable = await Table.findById(table.id);
+
+  const payload = {
+    tableId: table.id,
+    tableNumber: table.table_number,
+    status: TableStatus.OCCUPIED,
+    diningSessionId: session.id,
+  };
+
+  try {
+    const { emitToKitchen, emitToOwner, emitToTable } = require('../sockets/emitters');
+    const { SOCKET_EVENTS } = require('../sockets/events');
+
+    emitToKitchen(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload);
+    emitToOwner(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload);
+    emitToTable(table.id, SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload);
+  } catch (_) {
+    // Socket notification must not break session creation.
+  }
+
+  return {
+    created: true,
+    session: toSessionPayload(
+      await DiningSession.findById(session.id),
+      updatedTable || table
+    ),
+  };
 }
 
 async function requireSession(sessionToken) {
-  const session = await prisma.diningSession.findUnique({
-    where: { sessionToken },
-    include: { table: true },
-  });
-  if (!session) throw new AppError('Invalid dining session.', 404);
-  return session;
+  if (!sessionToken || typeof sessionToken !== 'string') {
+    throw new AppError('sessionToken is required.', 400);
+  }
+
+  const session = await DiningSession.findById(sessionToken);
+
+  if (!session || session.is_active !== true) {
+    throw new AppError('Dining session is no longer active.', 404);
+  }
+
+  const table = await Table.findById(session.table_id);
+
+  if (!table) {
+    throw new AppError('Dining session table not found.', 404);
+  }
+
+  return { session, table };
 }
 
 async function getSessionContext(sessionToken) {
-  return toSessionPayload(await requireSession(sessionToken));
+  const { session, table } = await requireSession(sessionToken);
+
+  return toSessionPayload(session, table);
 }
-
-// --- menu -------------------------------------------------------------------
-
-const menuItemSelect = {
-  id: true,
-  name: true,
-  description: true,
-  image: true,
-  isVeg: true,
-  sellingPrice: true,
-  preparationTime: true,
-  isAvailable: true,
-  badge: true,
-  // foodCost intentionally excluded — internal margin data, not customer-facing
-};
 
 async function getMenu({ categoryId }) {
   const restaurant = await getRestaurant();
 
+  const categories = await MenuCategory.listByRestaurant(restaurant.id);
+
   if (categoryId) {
-    const category = await prisma.menuCategory.findFirst({
-      where: { id: categoryId, restaurantId: restaurant.id, isActive: true },
-    });
-    if (!category) throw new AppError('Menu category not found.', 404);
+    const exists = categories.some((category) => category.id === categoryId);
+
+    if (!exists) {
+      throw new AppError('Menu category not found.', 404);
+    }
   }
 
-  const categories = await prisma.menuCategory.findMany({
-    where: { restaurantId: restaurant.id, isActive: true, ...(categoryId ? { id: categoryId } : {}) },
-    orderBy: { displayOrder: 'asc' },
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      displayOrder: true,
-      items: { where: { isAvailable: true }, orderBy: { name: 'asc' }, select: menuItemSelect },
-    },
-  });
+  const items = await MenuItem.listByRestaurant(
+    restaurant.id,
+    categoryId ? { categoryId } : {}
+  );
 
-  return categories.map((c) => ({
-    ...c,
-    items: c.items.map((i) => ({ ...i, sellingPrice: Number(i.sellingPrice) })),
-  }));
+  const categoryMap = new Map();
+
+  for (const category of categories) {
+    if (categoryId && category.id !== categoryId) continue;
+
+    categoryMap.set(category.id, {
+      id: category.id,
+      name: category.name,
+      description: null,
+      displayOrder: category.sort_order,
+      items: [],
+    });
+  }
+
+  for (const item of items) {
+    if (!categoryMap.has(item.category_id)) continue;
+
+    categoryMap.get(item.category_id).items.push({
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      image: item.image_url,
+      isVeg: item.is_veg,
+      sellingPrice: toNumber(item.price),
+      preparationTime: item.prep_time_minutes,
+      isAvailable: item.is_available,
+      badge: item.badge,
+    });
+  }
+
+  return Array.from(categoryMap.values()).filter(
+    (category) => category.items.length > 0
+  );
 }
 
-// --- orders ------------------------------------------------------------------
-
-const customerOrderInclude = {
-  table: { select: { tableNumber: true } },
-  diningSession: { select: { sessionToken: true, status: true } },
-  items: {
-    select: {
-      id: true,
-      quantity: true,
-      unitPrice: true,
-      itemTotal: true,
-      specialRequest: true,
-      menuItem: { select: { id: true, name: true, isVeg: true } },
+function buildOrderPayload(order, session, table, items, statusHistory) {
+  const mappedItems = items.map((item) => ({
+    id: item.id,
+    menuItemId: item.menu_item_id,
+    name: item.name,
+    quantity: Number(item.quantity),
+    unitPrice: toNumber(item.unit_price),
+    itemTotal: Number(item.quantity) * Number(item.unit_price),
+    specialRequest: item.special_request,
+    menuItem: {
+      id: item.menu_item_id,
+      name: item.name,
+      isVeg: item.is_veg,
     },
-  },
-  statusHistory: { select: { status: true, timestamp: true }, orderBy: { timestamp: 'asc' } },
-};
+    preparationTime: item.prep_time_minutes ?? null,
+  }));
 
-// Customer-safe ticket: authoritative values, no staff-only fields
-// (no allowedNext, no changedBy ids, no cost data).
-function toCustomerOrder(order) {
-  const timing = getTimingMeta(order);
+  const mappedHistory = statusHistory.map((history) => ({
+    status: history.status,
+    timestamp: history.changed_at,
+  }));
+
+  const timingOrder = {
+    status: order.status,
+    statusHistory: mappedHistory,
+    items: mappedItems,
+    preparationTime: null,
+  };
+
+  const timing = getTimingMeta(timingOrder);
+
   return {
     id: order.id,
-    orderNumber: order.orderNumber,
+    orderNumber: order.order_number,
     status: order.status,
-    queue: order.status === 'PREPARING' ? 'preparing' : order.status === 'READY' ? 'ready' : order.status === 'SERVED' ? 'served' : 'new',
-    tableId: order.tableId,
-    tableNumber: order.table ? order.table.tableNumber : null,
-    diningSessionId: order.diningSessionId,
-    diningSession: order.diningSession ? { id: order.diningSession.id, status: order.diningSession.status, startedAt: order.diningSession.startedAt } : null,
-    statusHistory: (order.statusHistory || []).map(h => ({ status: h.status, timestamp: h.timestamp })),
-    items: (order.items || []).map((i) => ({
-      id: i.id,
-      menuItemId: i.menuItem ? i.menuItem.id : null,
-      name: i.menuItem ? i.menuItem.name : 'Unknown item',
-      isVeg: i.menuItem ? i.menuItem.isVeg : null,
-      quantity: i.quantity,
-      unitPrice: Number(i.unitPrice),
-      itemTotal: Number(i.itemTotal),
-      notes: i.specialRequest,
-    })),
-    subtotal: Number(order.subtotal),
-    gst: Number(order.gst),
-    total: Number(order.total),
-    specialRequests: order.specialRequests,
-    createdAt: order.createdAt,
-    placedAt: order.createdAt,
-    updatedAt: order.updatedAt,
-    estPrepMins:
-      order.preparationTime != null
-        ? order.preparationTime
-        : Math.max(0, ...(order.items || []).map((i) => i.preparationTime ?? 0)) || null,
+    queue: order.status === OrderStatus.ORDER_PLACED ? 'new' : order.status.toLowerCase(),
+    tableId: table.id,
+    tableNumber: table.table_number,
+    diningSessionId: session.id,
+    diningSession: {
+      id: session.id,
+      status: session.is_active ? 'ACTIVE' : 'CLOSED',
+      startedAt: session.opened_at,
+      completedAt: session.closed_at,
+    },
+    statusHistory: mappedHistory,
+    items: mappedItems,
+    subtotal: toNumber(order.subtotal),
+    gst: toNumber(order.gst_amount),
+    total: toNumber(order.total),
+    specialRequests: order.special_notes,
+    createdAt: order.created_at,
+    updatedAt: null,
+    prepStartedAt: timing.prepStartedAt,
+    elapsedPrepMins: timing.elapsedPrepMins,
+    estPrepMins: timing.estPrepMins,
     delayState: timing.delayState,
   };
 }
 
+async function loadOrderPayload(order, session, table) {
+  const [items, statusHistory] = await Promise.all([
+    OrderItem.listByOrder(order.id),
+    OrderStatusHistory.listByOrder(order.id),
+  ]);
+
+  return buildOrderPayload(order, session, table, items, statusHistory);
+}
+
 async function createOrder({ sessionToken, items }) {
-  const session = await requireSession(sessionToken);
-  if (session.status !== 'ACTIVE') {
-    throw new AppError('This dining session is no longer active.', 409);
+  const { session, table } = await requireSession(sessionToken);
+
+  if (!session.is_active) {
+    throw new AppError('Dining session is closed.', 409);
   }
 
-  // Merge repeated lines for the same item (summed, still capped).
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new AppError('At least one item is required.', 400);
+  }
+
   const merged = new Map();
-  for (const line of items) {
-    const prev = merged.get(line.menuItemId) || { quantity: 0, notes: undefined };
-    prev.quantity += line.quantity;
-    if (prev.quantity > MAX_QTY_PER_ITEM) {
-      throw new AppError(`Quantity for one item cannot exceed ${MAX_QTY_PER_ITEM}.`, 400);
-    }
-    if (line.notes && !prev.notes) prev.notes = line.notes;
-    merged.set(line.menuItemId, prev);
-  }
 
-  // Every price comes from PostgreSQL; availability re-checked at order time.
-  const menuItems = await prisma.menuItem.findMany({
-    where: { id: { in: [...merged.keys()] }, restaurantId: session.restaurantId },
-    include: { category: { select: { isActive: true } } },
-  });
-  const byId = new Map(menuItems.map((m) => [m.id, m]));
+  for (const item of items) {
+    const menuItemId = item.menuItemId || item.id;
+    const quantity = Number(item.quantity);
 
-  const lines = [];
-  let subtotalPaise = 0;
-  for (const [menuItemId, line] of merged) {
-    const menuItem = byId.get(menuItemId);
-    if (!menuItem) throw new AppError('One or more menu items are invalid.', 400);
-    if (!menuItem.isAvailable || !menuItem.category.isActive) {
-      throw new AppError(`"${menuItem.name}" is currently unavailable.`, 409);
+    if (!menuItemId || !Number.isInteger(quantity) || quantity <= 0) {
+      throw new AppError('Invalid order item.', 400);
     }
-    const unitPaise = toPaise(menuItem.sellingPrice);
-    const linePaise = unitPaise * line.quantity;
-    subtotalPaise += linePaise;
-    lines.push({
+
+    const existing = merged.get(menuItemId);
+
+    const nextQuantity = (existing ? existing.quantity : 0) + quantity;
+
+    if (nextQuantity > MAX_QTY_PER_ITEM) {
+      throw new AppError(
+        `Maximum quantity per item is ${MAX_QTY_PER_ITEM}.`,
+        400
+      );
+    }
+
+    merged.set(menuItemId, {
       menuItemId,
-      quantity: line.quantity,
-      unitPrice: paiseToRupees(unitPaise),
-      itemTotal: paiseToRupees(linePaise),
-      specialRequest: line.notes,
-      preparationTime: menuItem.preparationTime,
+      quantity: nextQuantity,
+      specialRequest:
+        existing?.specialRequest ||
+        item.specialRequest ||
+        item.special_request ||
+        null,
     });
   }
 
-  // GST is rounded to the whole rupee, exactly like the frontend
-  // (lib/cart.ts: cartTax = Math.round(subtotal * 0.05)) — the customer bill
-  // page displays that math, so the backend must agree to the rupee.
-  const gstPaise = Math.round((subtotalPaise / 100) * (GST_RATE_PCT / 100)) * 100;
-  const totals = {
-    subtotal: paiseToRupees(subtotalPaise),
-    gst: paiseToRupees(gstPaise),
-    total: paiseToRupees(subtotalPaise + gstPaise),
-  };
+  const orderItems = [];
 
-  // Atomic: order + items + initial history; emit only after commit.
-  let order = null;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      order = await prisma.$transaction(async (tx) => {
-        const created = await tx.order.create({
-          data: {
-            restaurantId: session.restaurantId,
-            tableId: session.tableId,
-            diningSessionId: session.id,
-            orderNumber: makeOrderNumber(),
-            ...totals,
-            status: 'ORDER_PLACED', // server-determined; customers set nothing else
-            items: { create: lines },
-            statusHistory: { create: [{ status: 'ORDER_PLACED', changedByUserId: null }] },
-          },
-          include: customerOrderInclude,
-        });
-        return created;
-      });
-      break;
-    } catch (err) {
-      if (err && err.code === 'P2002' && attempt < 2) continue; // orderNumber retry
-      throw err;
+  for (const item of merged.values()) {
+    const menuItem = await MenuItem.findById(item.menuItemId);
+
+    if (!menuItem || menuItem.restaurant_id !== session.restaurant_id) {
+      throw new AppError(`Menu item ${item.menuItemId} not found.`, 404);
     }
+
+    if (!menuItem.is_available) {
+      throw new AppError(
+        `${menuItem.name} is currently unavailable.`,
+        409
+      );
+    }
+
+    orderItems.push({
+      menuItemId: menuItem.id,
+      quantity: item.quantity,
+      unitPrice: Number(menuItem.price),
+      specialRequest: item.specialRequest,
+    });
   }
 
-  const ticket = toCustomerOrder(order);
-  notifyNewOrder({
-    id: ticket.id,
-    orderNumber: ticket.orderNumber,
-    tableId: ticket.tableId,
-    tableNumber: ticket.tableNumber,
-    diningSessionId: ticket.diningSessionId,
-    status: ticket.status,
+  const subtotal = orderItems.reduce(
+    (sum, item) => sum + item.quantity * item.unitPrice,
+    0
+  );
+
+  const gstAmount =
+    Math.round((subtotal * (Number(GST_RATE_PCT) / 100)) * 100) / 100;
+
+  const total = subtotal + gstAmount;
+
+  const orderNumber = `ORD-${new Date()
+    .toISOString()
+    .slice(2, 10)
+    .replace(/-/g, '')}-${randomUUID().slice(0, 4).toUpperCase()}`;
+
+  const order = await Order.createWithItems({
+    sessionId: session.id,
+    orderNumber,
+    items: orderItems,
+    subtotal,
+    gstAmount,
+    total,
+    specialNotes:
+      orderItems
+        .map((item) => item.specialRequest)
+        .filter(Boolean)
+        .join(' | ') || null,
   });
-  emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
+
+  const freshSession = await DiningSession.findById(session.id);
+  const ticket = await loadOrderPayload(order, freshSession, table);
+
+  try {
+    notifyNewOrder(ticket);
+  } catch (_) {
+    // Socket delivery must not make a successfully-created order fail.
+  }
+
   return ticket;
 }
 
 async function listSessionOrders(sessionToken) {
-  const session = await requireSession(sessionToken);
-  const orders = await prisma.order.findMany({
-    where: { diningSessionId: session.id },
-    include: customerOrderInclude,
-    orderBy: { createdAt: 'desc' },
-  });
-  return orders.map(toCustomerOrder);
-}
+  const { session, table } = await requireSession(sessionToken);
 
-async function getSessionOrder(sessionToken, orderId) {
-  const session = await requireSession(sessionToken);
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, diningSessionId: session.id },
-    include: customerOrderInclude,
-  });
-  // One 404 whether the id is bogus or belongs to another session — no oracle.
-  if (!order) throw new AppError('Order not found in this session.', 404);
-  return toCustomerOrder(order);
-}
+  const orders = await Order.listBySession(session.id);
 
-// --- waiter requests -------------------------------------------------------
-//
-// Customer-facing waiter requests. The sessionToken in the body/query is the
-// sole authority; restaurantId/tableId/status/timestamps are always derived
-// from the verified DiningSession row. The customer cannot choose scope.
+  const bills = await Bill.listBySession(session.id);
+  const finalizedBill = bills.find((bill) => bill.is_final === true);
 
-function toWaiterRequestPayload(req) {
+  const payments = finalizedBill
+    ? await Payment.findByBillId(finalizedBill.id)
+    : [];
+
+  const payment = payments[0] ?? null;
+
+  const billing = finalizedBill
+    ? {
+      status:
+        payment?.status === 'SUCCESSFUL'
+          ? 'PAID'
+          : 'FINALIZED',
+      paymentStatus: payment?.status ?? null,
+      billId: finalizedBill.id,
+      billNumber: finalizedBill.bill_number,
+      paidAt:
+        payment?.status === 'SUCCESSFUL'
+          ? payment.verified_at
+          : null,
+    }
+    : null;
+
+  const orderPayloads = await Promise.all(
+    orders.map((order) => loadOrderPayload(order, session, table))
+  );
+
   return {
-    id: req.id,
-    type: req.type,
-    status: req.status,
-    message: req.message,
-    tableId: req.tableId,
-    diningSessionId: req.diningSessionId,
-    createdAt: req.createdAt,
-    acknowledgedAt: req.acknowledgedAt,
-    resolvedAt: req.resolvedAt,
+    orders: orderPayloads,
+    billing,
   };
 }
 
-async function createWaiterRequest({ sessionToken, type, message }) {
-  const session = await requireSession(sessionToken);
-  if (session.status !== 'ACTIVE') {
-    throw new AppError('This dining session is no longer active.', 409);
+async function getSessionOrder(sessionToken, orderId) {
+  const { session, table } = await requireSession(sessionToken);
+
+  const order = await Order.findById(orderId);
+
+  if (!order || order.session_id !== session.id) {
+    throw new AppError('Order not found.', 404);
   }
 
-  const created = await prisma.waiterRequest.create({
-    data: {
-      restaurantId: session.restaurantId,
-      tableId: session.tableId,
-      diningSessionId: session.id,
-      type,
-      message: message ? message.trim() : null,
-      status: 'PENDING',
-    },
-  });
+  return loadOrderPayload(order, session, table);
+}
 
-  // Emit AFTER persistence. We import lazily to avoid a require cycle
-  // (kitchen.service already requires customer.service indirectly).
-  const { notifyWaiterRequestCreated } = require('./kitchen.service');
-  notifyWaiterRequestCreated({
-    id: created.id,
-    type: created.type,
-    status: created.status,
-    tableId: created.tableId,
-    diningSessionId: created.diningSessionId,
-  });
+// ---------------------------------------------------------------------------
+// Waiter requests
+// ---------------------------------------------------------------------------
+// The real waiter_requests table is scoped by table_id rather than
+// dining_session_id. We therefore scope customer requests through the
+// verified session's table_id.
 
-  return toWaiterRequestPayload(created);
+function toWaiterRequestPayload(request, table, session) {
+  return {
+    id: request.id,
+    type: request.type,
+    status: request.status,
+    message: null,
+    tableId: request.table_id,
+    tableNumber: table.table_number,
+    diningSessionId: session.id,
+    createdAt: request.created_at,
+    acknowledgedAt: null,
+    resolvedAt: request.resolved_at,
+  };
+}
+
+async function createWaiterRequest({ sessionToken, type }) {
+  const { session, table } = await requireSession(sessionToken);
+
+  if (!session.is_active) {
+    throw new AppError('Dining session is closed.', 409);
+  }
+
+  const allowedTypes = ['WAITER', 'PAYMENT_ASSISTANCE'];
+
+  if (!allowedTypes.includes(type)) {
+    throw new AppError('Invalid waiter request type.', 400);
+  }
+
+  const { rows } = await query(
+    `INSERT INTO waiter_requests (table_id, type, status)
+     VALUES ($1, $2, 'PENDING')
+     RETURNING *`,
+    [table.id, type]
+  );
+
+  const request = rows[0];
+  const payload = toWaiterRequestPayload(request, table, session);
+
+  try {
+    const { notifyWaiterRequestCreated } = require('./kitchen.service');
+
+    notifyWaiterRequestCreated(payload);
+  } catch (_) {
+    // Socket notification must not make persistence fail.
+  }
+
+  return payload;
 }
 
 async function listSessionWaiterRequests(sessionToken) {
-  const session = await requireSession(sessionToken);
-  const requests = await prisma.waiterRequest.findMany({
-    where: { diningSessionId: session.id },
-    orderBy: { createdAt: 'desc' },
-  });
-  return requests.map(toWaiterRequestPayload);
+  const { session, table } = await requireSession(sessionToken);
+
+  const { rows } = await query(
+    `SELECT *
+     FROM waiter_requests
+     WHERE table_id = $1
+     ORDER BY created_at DESC`,
+    [table.id]
+  );
+
+  return rows.map((request) =>
+    toWaiterRequestPayload(request, table, session)
+  );
 }
 
 module.exports = {
+  listAvailableTables,
   startSession,
   getSessionContext,
   getMenu,

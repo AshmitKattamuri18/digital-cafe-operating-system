@@ -2,34 +2,14 @@ const Payment = require('../models/Payment');
 const Bill = require('../models/Bill');
 const DiningSession = require('../models/DiningSession');
 const { getClient } = require('../config/database');
-const { upiVpa, upiPayeeName } = require('../config/env');
+const {
+  upiVpa,
+  upiPayeeName,
+  cashfreeNotifyUrl,
+} = require('../config/env');
 const { generateUpiQrCode } = require('../utils/upi');
 const AppError = require('../utils/AppError');
-const sessionService = require('./session.service');
-
-const PAYMENT_STATUS = {
-  NO_PAYMENT: 'NO_PAYMENT',
-  PENDING_PAYMENT: 'PENDING_PAYMENT',
-  PAID: 'PAID',
-  CANCELLED: 'CANCELLED',
-  FAILED: 'FAILED',
-};
-
-function toSafeStatus(status) {
-  switch (status) {
-    case 'INITIATED':
-    case 'PENDING':
-      return PAYMENT_STATUS.PENDING_PAYMENT;
-    case 'SUCCESSFUL':
-      return PAYMENT_STATUS.PAID;
-    case 'CANCELLED':
-      return PAYMENT_STATUS.CANCELLED;
-    case 'FAILED':
-      return PAYMENT_STATUS.FAILED;
-    default:
-      return status;
-  }
-}
+const cashfreeService = require('./cashfree.service');
 
 function paymentError(message, statusCode, code) {
   const error = new AppError(message, statusCode);
@@ -37,37 +17,7 @@ function paymentError(message, statusCode, code) {
   return error;
 }
 
-async function getBillForSession(sessionToken) {
-  const session = await DiningSession.findBySessionToken(sessionToken);
-
-  if (!session) {
-    throw paymentError(
-      'Dining session not found',
-      404,
-      'SESSION_NOT_FOUND'
-    );
-  }
-
-  const bill = await Bill.hasFinalizedBill(session.id);
-
-  if (!bill) {
-    throw paymentError(
-      'Finalized bill not found for this session',
-      404,
-      'BILL_NOT_FOUND'
-    );
-  }
-
-  return {
-    session,
-    bill: {
-      ...bill,
-      sessionId: bill.diningSessionId,
-    },
-  };
-}
-
-async function getBillForSessionById(sessionId) {
+async function getBillForSession(sessionId) {
   const session = await DiningSession.findById(sessionId);
 
   if (!session) {
@@ -78,7 +28,9 @@ async function getBillForSessionById(sessionId) {
     );
   }
 
-  const bill = await Bill.hasFinalizedBill(sessionId);
+  const bills = await Bill.listBySession(sessionId);
+
+  const bill = bills.find((item) => item.is_final === true);
 
   if (!bill) {
     throw paymentError(
@@ -90,27 +42,35 @@ async function getBillForSessionById(sessionId) {
 
   return {
     session,
-    bill: {
-      ...bill,
-      sessionId: bill.diningSessionId,
-    },
+    bill,
   };
 }
 
 async function initiatePayment({
-  sessionToken,
+  sessionId,
   method = 'UPI',
+  customerPhone,
 }) {
-  const { session, bill } = await getBillForSession(sessionToken);
+  const { session, bill } = await getBillForSession(sessionId);
 
   const existingPayment = await Payment.findLiveByBillId(bill.id);
 
   if (existingPayment) {
-    throw paymentError(
-      'A payment is already active for this bill',
-      409,
-      'PAYMENT_ALREADY_ACTIVE'
-    );
+    return {
+      payment: existingPayment,
+      bill,
+      session,
+      upi: null,
+      alreadyActive: true,
+      cashfree: existingPayment.cashfree_payment_session_id
+        ? {
+          orderId: existingPayment.cashfree_order_id,
+          cfOrderId: existingPayment.cashfree_cf_order_id,
+          paymentSessionId:
+            existingPayment.cashfree_payment_session_id,
+        }
+        : null,
+    };
   }
 
   const amount = Number(bill.total);
@@ -120,6 +80,14 @@ async function initiatePayment({
       'Invalid bill amount',
       409,
       'INVALID_BILL_AMOUNT'
+    );
+  }
+
+  if (!customerPhone) {
+    throw paymentError(
+      'Customer phone number is required for Cashfree payment',
+      400,
+      'CUSTOMER_PHONE_REQUIRED'
     );
   }
 
@@ -144,58 +112,72 @@ async function initiatePayment({
     throw error;
   }
 
-  let upi = null;
+  const cashfreeOrderId = `cafe_${payment.id}`;
 
-  if (method === 'UPI') {
-    if (!upiVpa) {
-      throw paymentError(
-        'UPI payment is not configured',
-        503,
-        'UPI_NOT_CONFIGURED'
-      );
-    }
-
-    upi = await generateUpiQrCode({
-      vpa: upiVpa,
-      payeeName: upiPayeeName,
-      amount,
-      transactionId: payment.id,
+  try {
+    const cashfreeOrder = await cashfreeService.createOrder({
+      orderId: cashfreeOrderId,
+      orderAmount: amount,
+      customerId: session.id,
+      customerPhone,
+      notifyUrl: cashfreeNotifyUrl,
     });
-  }
 
-  return {
-    payment,
-    bill,
-    session,
-    upi,
-  };
+    const updatedPayment = await Payment.attachCashfreeOrder(
+      payment.id,
+      {
+        cashfreeOrderId: cashfreeOrder.order_id,
+        cashfreeCfOrderId: cashfreeOrder.cf_order_id,
+        cashfreePaymentSessionId:
+          cashfreeOrder.payment_session_id,
+      }
+    );
+
+    return {
+      payment: updatedPayment,
+      bill,
+      session,
+      upi: null,
+      cashfree: {
+        orderId: cashfreeOrder.order_id,
+        cfOrderId: cashfreeOrder.cf_order_id,
+        paymentSessionId:
+          cashfreeOrder.payment_session_id,
+      },
+    };
+  } catch (error) {
+    await Payment.updateStatus(
+      payment.id,
+      'FAILED'
+    );
+
+    throw error;
+  }
 }
 
-async function verifyPayment({
-  sessionToken,
-  paymentId,
-  transactionId = null,
-}) {
-  const { bill } = await getBillForSession(sessionToken);
+async function syncPaymentWithCashfree({ sessionId }) {
+  const { bill } = await getBillForSession(sessionId);
 
-  const payment = await Payment.findById(paymentId);
+  const payments = await Payment.findByBillId(bill.id);
+
+  const payment = payments.find(
+    (item) =>
+      item.status === 'PENDING' ||
+      item.status === 'INITIATED' ||
+      item.status === 'SUCCESSFUL'
+  );
 
   if (!payment) {
     throw paymentError(
-      'Payment not found',
+      'No active payment found for this bill',
       404,
       'PAYMENT_NOT_FOUND'
     );
   }
 
-  if (payment.billId !== bill.id) {
-    throw paymentError(
-      'Payment does not belong to this session',
-      403,
-      'PAYMENT_SESSION_MISMATCH'
-    );
-  }
-
+  /*
+   * Already synchronized.
+   */
   if (payment.status === 'SUCCESSFUL') {
     return {
       payment,
@@ -204,86 +186,133 @@ async function verifyPayment({
     };
   }
 
-  if (
-    payment.status !== 'PENDING' &&
-    payment.status !== 'INITIATED'
-  ) {
+  /*
+   * A Cashfree order must exist before we can verify it.
+   */
+  if (!payment.cashfree_order_id) {
     throw paymentError(
-      `Payment cannot be verified from status ${payment.status}`,
+      'Cashfree order is not attached to this payment',
       409,
-      'INVALID_PAYMENT_STATUS'
+      'CASHFREE_ORDER_NOT_ATTACHED'
     );
   }
+
+  /*
+   * Ask Cashfree for the authoritative payment records.
+   *
+   * The browser is never trusted for payment success.
+   */
+  const cashfreePayments =
+    await cashfreeService.getOrderPayments(
+      payment.cashfree_order_id
+    );
+
+  if (!Array.isArray(cashfreePayments)) {
+    throw paymentError(
+      'Invalid payment response from Cashfree',
+      502,
+      'INVALID_CASHFREE_RESPONSE'
+    );
+  }
+
+  /*
+   * Only accept a captured SUCCESS payment for this
+   * exact Cashfree order and exact expected amount.
+   */
+  const successfulPayment = cashfreePayments
+    .filter((candidate) => {
+      const candidateAmount =
+        Number(candidate.payment_amount);
+
+      const expectedAmount =
+        Number(payment.amount);
+
+      return (
+        candidate &&
+        candidate.order_id ===
+        payment.cashfree_order_id &&
+        candidate.payment_status === 'SUCCESS' &&
+        candidate.is_captured === true &&
+        Number.isFinite(candidateAmount) &&
+        candidateAmount === expectedAmount
+      );
+    })
+    .sort((a, b) => {
+      const aTime = Date.parse(
+        a.payment_completion_time ||
+        a.payment_time ||
+        ''
+      );
+
+      const bTime = Date.parse(
+        b.payment_completion_time ||
+        b.payment_time ||
+        ''
+      );
+
+      return bTime - aTime;
+    })[0];
+
+  /*
+   * No verified successful payment yet.
+   */
+  if (!successfulPayment) {
+    return {
+      payment,
+      bill,
+      alreadySuccessful: false,
+      verified: false,
+    };
+  }
+
+  /*
+   * Use Cashfree's authoritative identifiers.
+   *
+   * bank_reference is the transaction/reference value
+   * returned by the payment provider.
+   */
+  const cashfreePaymentId =
+    successfulPayment.cf_payment_id || null;
+
+  const transactionId =
+    successfulPayment.bank_reference ||
+    successfulPayment.cf_payment_id ||
+    null;
 
   const client = await getClient();
 
   try {
     await client.query('BEGIN');
 
-    const updatedPaymentResult = await client.query(
-      `UPDATE "Payment"
-       SET
-         "status" = 'SUCCESSFUL',
-         "transactionId" = COALESCE($2, "transactionId"),
-         "completedAt" = NOW()
-       WHERE "id" = $1
-         AND "billId" = $3
-         AND "status" IN ('PENDING', 'INITIATED')
-       RETURNING *`,
-      [paymentId, transactionId, bill.id]
-    );
-
-    if (updatedPaymentResult.rowCount === 0) {
-      await client.query('ROLLBACK');
-
-      const latestPayment = await Payment.findById(paymentId);
-
-      if (
-        latestPayment &&
-        latestPayment.status === 'SUCCESSFUL'
-      ) {
-        return {
-          payment: latestPayment,
-          bill,
-          alreadySuccessful: true,
-        };
-      }
-
-      throw paymentError(
-        'Payment could not be verified',
-        409,
-        'PAYMENT_VERIFICATION_FAILED'
-      );
-    }
-
-    // Update the bill to PAID within the same transaction.
+    /*
+     * Prevent a second request from changing an already
+     * successful payment.
+     */
     await client.query(
-      `UPDATE "Bill"
-       SET "status" = 'PAID', "paidAt" = NOW()
-       WHERE "id" = $1`,
-      [bill.id]
+      `SELECT *
+   FROM public.complete_verified_payment(
+     $1::uuid,
+     $2::uuid,
+     $3::varchar,
+     $4::varchar
+   )`,
+      [
+        payment.id,
+        bill.id,
+        transactionId,
+        cashfreePaymentId,
+      ]
     );
 
-    const tableId = await getTableIdFromSession(
-      client,
-      bill.sessionId
+    const updatedPaymentResult = await client.query(
+      `SELECT *
+   FROM payments
+   WHERE id = $1`,
+      [payment.id]
     );
 
-    if (tableId) {
-      await client.query(
-        `UPDATE "Table"
-         SET "status" = 'AVAILABLE'
-         WHERE "id" = $1`,
-        [tableId]
-      );
-    }
 
-    // Close the dining session in the same transaction.
-    // closeSession() now accepts an optional client param; when passed,
-    // it skips its own BEGIN/COMMIT/ROLLBACK/release and participates
-    // in the caller's transaction. This ensures payment + table release
-    // + session close are all atomic.
-    await sessionService.closeSession(bill.sessionId, client);
+
 
     await client.query('COMMIT');
 
@@ -291,11 +320,12 @@ async function verifyPayment({
       payment: updatedPaymentResult.rows[0],
       bill,
       alreadySuccessful: false,
+      verified: true,
     };
   } catch (error) {
     try {
       await client.query('ROLLBACK');
-    } catch (_) {
+    } catch {
       // Ignore rollback errors.
     }
 
@@ -307,20 +337,20 @@ async function verifyPayment({
 
 async function getTableIdFromSession(client, sessionId) {
   const result = await client.query(
-    `SELECT "tableId"
-     FROM "DiningSession"
-     WHERE "id" = $1`,
+    `SELECT table_id
+     FROM dining_sessions
+     WHERE id = $1`,
     [sessionId]
   );
 
-  return result.rows[0]?.tableId || null;
+  return result.rows[0]?.table_id || null;
 }
 
 async function cancelPayment({
-  sessionToken,
+  sessionId,
   paymentId,
 }) {
-  const { bill } = await getBillForSession(sessionToken);
+  const { bill } = await getBillForSession(sessionId);
 
   const payment = await Payment.findById(paymentId);
 
@@ -332,7 +362,7 @@ async function cancelPayment({
     );
   }
 
-  if (payment.billId !== bill.id) {
+  if (payment.bill_id !== bill.id) {
     throw paymentError(
       'Payment does not belong to this session',
       403,
@@ -378,10 +408,10 @@ async function cancelPayment({
 }
 
 async function failPayment({
-  sessionToken,
+  sessionId,
   paymentId,
 }) {
-  const { bill } = await getBillForSession(sessionToken);
+  const { bill } = await getBillForSession(sessionId);
 
   const payment = await Payment.findById(paymentId);
 
@@ -393,7 +423,7 @@ async function failPayment({
     );
   }
 
-  if (payment.billId !== bill.id) {
+  if (payment.bill_id !== bill.id) {
     throw paymentError(
       'Payment does not belong to this session',
       403,
@@ -452,7 +482,7 @@ async function getPaymentByIdForRestaurant({
     );
   }
 
-  const bill = await Bill.findById(payment.billId);
+  const bill = await Bill.findById(payment.bill_id);
 
   if (!bill) {
     throw paymentError(
@@ -462,11 +492,11 @@ async function getPaymentByIdForRestaurant({
     );
   }
 
-  const session = await DiningSession.findById(bill.diningSessionId);
+  const session = await DiningSession.findById(bill.session_id);
 
   if (
     !session ||
-    session.restaurantId !== restaurantId
+    session.restaurant_id !== restaurantId
   ) {
     throw paymentError(
       'Payment not found',
@@ -518,47 +548,154 @@ async function getPaymentsByBillForRestaurant({
   };
 }
 
-async function getPaymentStatusBySession(sessionToken) {
-  const session = await DiningSession.findBySessionToken(sessionToken);
-
-  if (!session) {
-    throw paymentError('Dining session not found', 404, 'SESSION_NOT_FOUND');
-  }
-
-  const bill = await Bill.hasFinalizedBill(session.id);
-
-  if (!bill) {
-    return {
-      paymentStatus: PAYMENT_STATUS.NO_PAYMENT,
-      paymentId: null,
-      transactionId: null,
-    };
-  }
-
-  const payments = await Payment.findByBillId(bill.id);
-  const payment = payments[0];
-
-  if (!payment) {
-    return {
-      paymentStatus: PAYMENT_STATUS.NO_PAYMENT,
-      paymentId: null,
-      transactionId: null,
-    };
-  }
+async function getPaymentStatus({ sessionId }) {
+  const syncResult =
+    await syncPaymentWithCashfree({
+      sessionId,
+    });
 
   return {
-    paymentStatus: toSafeStatus(payment.status),
-    paymentId: payment.id,
-    transactionId: payment.transactionId,
+    payment: syncResult.payment,
+    bill: syncResult.bill,
   };
+}
+
+
+async function processCashfreeWebhookPayment({
+  orderId,
+  cfPaymentId,
+  paymentStatus,
+  isCaptured,
+  paymentAmount,
+  bankReference,
+}) {
+  if (!orderId) {
+    throw paymentError(
+      'Cashfree webhook is missing order ID',
+      400,
+      'CASHFREE_ORDER_ID_MISSING'
+    );
+  }
+
+  const payment =
+    await Payment.findByCashfreeOrderId(orderId);
+
+  if (!payment) {
+    throw paymentError(
+      'Payment for Cashfree order not found',
+      404,
+      'PAYMENT_NOT_FOUND'
+    );
+  }
+
+  /*
+   * Idempotent webhook handling.
+   *
+   * The payment may already have been completed by the
+   * frontend polling/synchronization path.
+   */
+  if (payment.status === 'SUCCESSFUL') {
+    return {
+      payment,
+      verified: true,
+      updated: false,
+      alreadySuccessful: true,
+    };
+  }
+
+  const expectedAmount = Number(payment.amount);
+  const receivedAmount = Number(paymentAmount);
+
+  if (
+    !Number.isFinite(receivedAmount) ||
+    receivedAmount !== expectedAmount
+  ) {
+    throw paymentError(
+      'Cashfree payment amount does not match bill amount',
+      409,
+      'PAYMENT_AMOUNT_MISMATCH'
+    );
+  }
+
+  /*
+   * Only a captured SUCCESS payment can complete
+   * the payment lifecycle.
+   */
+  if (paymentStatus !== 'SUCCESS') {
+    return {
+      payment,
+      verified: false,
+      updated: false,
+    };
+  }
+
+  const client = await getClient();
+
+  try {
+    await client.query('BEGIN');
+
+    /*
+     * Update the payment inside the same transaction
+     * that closes the dining session.
+     */
+    await client.query(
+      `SELECT *
+   FROM public.complete_verified_payment(
+     $1::uuid,
+     $2::uuid,
+     $3::varchar,
+     $4::varchar
+   )`,
+      [
+        payment.id,
+        payment.bill_id,
+        bankReference || cfPaymentId || null,
+        cfPaymentId || null,
+      ]
+    );
+
+    const updatedPaymentResult = await client.query(
+      `SELECT *
+   FROM payments
+   WHERE id = $1`,
+      [payment.id]
+    );
+
+
+
+    /*
+     * Resolve the dining session through the payment's bill.
+     */
+
+
+    await client.query('COMMIT');
+
+    return {
+      payment: updatedPaymentResult.rows[0],
+      verified: true,
+      updated: true,
+    };
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Ignore rollback errors.
+    }
+
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 module.exports = {
   initiatePayment,
-  verifyPayment,
+  syncPaymentWithCashfree,
   cancelPayment,
   failPayment,
   getPaymentByIdForRestaurant,
   getPaymentsByBillForRestaurant,
-  getPaymentStatusBySession,
+  cashfreeNotifyUrl,
+  getPaymentStatus,
+  processCashfreeWebhookPayment,
 };

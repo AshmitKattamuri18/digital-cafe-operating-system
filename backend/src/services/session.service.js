@@ -18,21 +18,21 @@ function round2(n) {
 function serializeSession(session) {
   return {
     id: session.id,
-    tableId: session.tableId,
-    restaurantId: session.restaurantId,
-    isActive: session.status === 'ACTIVE',
-    openedAt: session.startedAt,
-    completedAt: session.completedAt,
+    tableId: session.table_id,
+    restaurantId: session.restaurant_id,
+    isActive: session.is_active,
+    openedAt: session.opened_at,
+    closedAt: session.closed_at,
   };
 }
 
 function serializeOrderSummary(o) {
   return {
     id: o.id,
-    orderNumber: o.orderNumber,
+    orderNumber: o.order_number,
     status: o.status,
     total: Number(o.total),
-    createdAt: o.createdAt,
+    createdAt: o.created_at,
   };
 }
 
@@ -52,17 +52,17 @@ async function buildSessionResponse(session) {
 
   const runningBill = billable.length
     ? {
-        orderCount: billable.length,
-        subtotal: round2(
-          billable.reduce((s, o) => s + Number(o.subtotal), 0)
-        ),
-        gstAmount: round2(
-                  billable.reduce((s, o) => s + Number(o.gst), 0)
-                ),
-        total: round2(
-          billable.reduce((s, o) => s + Number(o.total), 0)
-        ),
-      }
+      orderCount: billable.length,
+      subtotal: round2(
+        billable.reduce((s, o) => s + Number(o.subtotal), 0)
+      ),
+      gstAmount: round2(
+        billable.reduce((s, o) => s + Number(o.gst_amount), 0)
+      ),
+      total: round2(
+        billable.reduce((s, o) => s + Number(o.total), 0)
+      ),
+    }
     : EMPTY_BILL;
 
   return {
@@ -110,144 +110,12 @@ async function getById(sessionId) {
   return buildSessionResponse(session);
 }
 
-async function closeSession(sessionId, client = null) {
-  const ownClient = client === null;
-  const db = ownClient ? await getClient() : client;
 
-  try {
-    if (ownClient) await db.query('BEGIN');
 
-    const sessionResult = await db.query(
-      `SELECT id, "tableId" AS "table_id", "restaurantId" AS "restaurant_id", "status", "startedAt" AS "started_at", "completedAt" AS "completed_at"
-       FROM "DiningSession"
-       WHERE id = $1
-       FOR UPDATE`,
-      [sessionId]
-    );
 
-    const session = sessionResult.rows[0];
-
-    if (!session) {
-      throw new AppError(
-        'Session not found',
-        404,
-        'SESSION_NOT_FOUND'
-      );
-    }
-
-    // Idempotent: an already closed session is already in
-    // the desired final state.
-    if (session.status !== 'ACTIVE') {
-      if (ownClient) await db.query('COMMIT');
-
-      return {
-        session: serializeSession(session),
-        alreadyClosed: true,
-      };
-    }
-
-    // Check: are there orders in the session that are not yet SERVED?
-    // Session can only close when all orders are SERVED (or PAID).
-    // Order has no billId column — billing is tracked via Payment→Bills→Orders.
-    const unbilledResult = await db.query(
-      `SELECT id, "orderNumber", status, "total"
-       FROM "Order"
-       WHERE "diningSessionId" = $1
-         AND status <> 'SERVED'::"OrderStatus"`,
-      [sessionId]
-    );
-
-    if (unbilledResult.rows.length > 0) {
-      throw new AppError(
-        'Session cannot be closed because there are unbilled orders',
-        409,
-        'UNBILLED_ORDERS_EXIST'
-      );
-    }
-
-    // Check for finalized bills (PAID or PAYMENT_PENDING) for this session
-    const billsResult = await db.query(
-      `SELECT id, "billNumber", status, "paidAt", "diningSessionId"
-       FROM "Bill"
-       WHERE "diningSessionId" = $1
-         AND "status" IN ('PAID'::"BillStatus", 'PAYMENT_PENDING'::"BillStatus")
-       ORDER BY "createdAt"`,
-      [sessionId]
-    );
-
-    if (billsResult.rows.length === 0) {
-      throw new AppError(
-        'Session cannot be closed because no finalized bill exists',
-        409,
-        'FINAL_BILL_NOT_FOUND'
-      );
-    }
-
-    for (const bill of billsResult.rows) {
-      const paymentResult = await db.query(
-        `SELECT id, status, amount, "transactionId"
-         FROM "Payment"
-         WHERE "billId" = $1
-           AND status = 'SUCCESSFUL'::"PaymentStatus"
-         ORDER BY "createdAt" DESC
-         LIMIT 1`,
-        [bill.id]
-      );
-
-      if (paymentResult.rows.length === 0) {
-        throw new AppError(
-          `Session cannot be closed because bill ${bill.billNumber} is not paid`,
-          409,
-          'BILL_NOT_PAID'
-        );
-      }
-    }
-
-    const closedAt = new Date();
-
-    const closedSessionResult = await db.query(
-      `UPDATE "DiningSession"
-      SET "status" = 'COMPLETED',
-          "completedAt" = $2
-      WHERE id = $1
-      RETURNING id, "tableId" AS "table_id", "restaurantId" AS "restaurant_id", "status", "startedAt" AS "started_at", "completedAt" AS "completed_at"`,
-      [sessionId, closedAt]
-    );
-
-    const closedSession = closedSessionResult.rows[0];
-
-    await db.query(
-      `UPDATE "Table"
-       SET "status" = $2,
-           "isActive" = true
-       WHERE id = $1`,
-      [closedSession.table_id, TableStatus.AVAILABLE]
-    );
-
-    if (ownClient) await db.query('COMMIT');
-
-    return {
-      session: serializeSession(closedSession),
-      alreadyClosed: false,
-    };
-  } catch (err) {
-    if (ownClient) {
-      try {
-        await db.query('ROLLBACK');
-      } catch (_) {
-        // Ignore rollback errors and preserve the original error.
-      }
-    }
-
-    throw err;
-  } finally {
-    if (ownClient) db.release();
-  }
-}
 
 module.exports = {
   getCurrentByTable,
   getById,
-  closeSession,
   AppError,
 };

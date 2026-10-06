@@ -151,6 +151,10 @@ CREATE TABLE payments (
   amount         NUMERIC(10,2) NOT NULL,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   verified_at    TIMESTAMPTZ
+  cashfree_order_id VARCHAR(100),
+  cashfree_cf_order_id VARCHAR(100),
+  cashfree_payment_session_id TEXT,
+  cashfree_payment_id VARCHAR(100)
 );
 
 -- ---------- Expenses (Person 2 writes, feeds P&L) ----------
@@ -169,6 +173,11 @@ CREATE INDEX idx_orders_session ON orders(session_id);
 CREATE INDEX idx_order_items_order ON order_items(order_id);
 CREATE INDEX idx_sessions_table_active ON dining_sessions(table_id) WHERE is_active = true;
 CREATE INDEX idx_tables_qr ON tables(qr_token);
+CREATE INDEX IF NOT EXISTS idx_payments_cashfree_order_id
+ON payments(cashfree_order_id);
+
+CREATE INDEX IF NOT EXISTS idx_payments_cashfree_payment_id
+ON payments(cashfree_payment_id);
 
 CREATE UNIQUE INDEX idx_payments_one_live_per_bill
 ON payments(bill_id)

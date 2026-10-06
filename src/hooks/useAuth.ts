@@ -76,10 +76,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${import.meta.env.VITE_API_URL}/auth/login`, {
+        const res = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email.trim(), password, role: expectedRole }),
+          body: JSON.stringify({ email: email.trim(), password }),
         });
         const body = await res.json();
         if (!res.ok) {
@@ -130,8 +130,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     logout,
     getAuthToken: () => raw?.token ?? null,
     getAuthHeader: (): Record<string, string> => {
-        return raw?.token ? { Authorization: `Bearer ${raw.token}` } : {};
-      },
+      return raw?.token ? { Authorization: `Bearer ${raw.token}` } : {};
+    },
     clearError: () => setError(null),
   };
 
