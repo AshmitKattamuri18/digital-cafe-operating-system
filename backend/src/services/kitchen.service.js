@@ -31,22 +31,48 @@ const QUEUE_TO_STATUSES = {
 const ACTIVE_STATUSES = ['ORDER_PLACED', 'KITCHEN_RECEIVED', 'PREPARING', 'READY'];
 
 const orderInclude = {
-  table: { select: { tableNumber: true } },
-  diningSession: { select: { id: true, sessionToken: true, status: true, startedAt: true } },
-  items: {
+  dining_sessions: {
+    select: {
+      id: true,
+      is_active: true,
+      opened_at: true,
+      closed_at: true,
+      table_id: true,
+      tables: {
+        select: {
+          id: true,
+          table_number: true,
+        },
+      },
+    },
+  },
+
+  order_items: {
     select: {
       id: true,
       quantity: true,
-      unitPrice: true,
-      itemTotal: true,
-      specialRequest: true,
-      preparationTime: true,
-      menuItem: { select: { id: true, name: true, isVeg: true } },
+      unit_price: true,
+      special_request: true,
+      menu_items: {
+        select: {
+          id: true,
+          name: true,
+          is_veg: true,
+          prep_time_minutes: true,
+        },
+      },
     },
   },
-  statusHistory: {
-    select: { status: true, timestamp: true, changedByUserId: true },
-    orderBy: { timestamp: 'asc' },
+
+  order_status_history: {
+    select: {
+      status: true,
+      changed_at: true,
+      changed_by: true,
+    },
+    orderBy: {
+      changed_at: 'asc',
+    },
   },
 };
 
@@ -56,41 +82,60 @@ function toNumber(decimal) {
 
 // Kitchen-ticket presenter: money as numbers, UI helpers attached, no secrets.
 function toKitchenTicket(order) {
+  const session = order.dining_sessions;
+  const table = session?.tables;
+
   return {
     id: order.id,
-    orderNumber: order.orderNumber,
+    orderNumber: order.order_number,
     status: order.status,
     queue: queueOf(order.status),
     allowedNext: KITCHEN_TRANSITIONS[order.status] || [],
-    tableId: order.tableId,
-    tableNumber: order.table ? order.table.tableNumber : null,
-    diningSessionId: order.diningSessionId,
-    diningSession: order.diningSession
+
+    tableId: session?.table_id || null,
+    tableNumber: table?.table_number ?? null,
+
+    diningSessionId: order.session_id,
+
+    diningSession: session
       ? {
-          id: order.diningSession.id,
-          sessionToken: order.diningSession.sessionToken,
-          status: order.diningSession.status,
-          startedAt: order.diningSession.startedAt,
-        }
+        id: session.id,
+        isActive: session.is_active,
+        openedAt: session.opened_at,
+        closedAt: session.closed_at,
+      }
       : null,
-    items: (order.items || []).map((i) => ({
-      id: i.id,
-      menuItemId: i.menuItem ? i.menuItem.id : null,
-      name: i.menuItem ? i.menuItem.name : 'Unknown item',
-      isVeg: i.menuItem ? i.menuItem.isVeg : null,
-      quantity: i.quantity,
-      unitPrice: toNumber(i.unitPrice),
-      itemTotal: toNumber(i.itemTotal),
-      specialRequest: i.specialRequest,
-      preparationTime: i.preparationTime,
+
+    items: (order.order_items || []).map((item) => ({
+      id: item.id,
+      menuItemId: item.menu_items?.id || null,
+      name: item.menu_items?.name || 'Unknown item',
+      isVeg: item.menu_items?.is_veg ?? null,
+      quantity: item.quantity,
+      unitPrice: toNumber(item.unit_price),
+
+      // The current DB has no stored itemTotal column.
+      itemTotal: toNumber(item.unit_price) * item.quantity,
+
+      specialRequest: item.special_request,
+      preparationTime: item.menu_items?.prep_time_minutes ?? null,
     })),
+
     subtotal: toNumber(order.subtotal),
-    gst: toNumber(order.gst),
+    gst: toNumber(order.gst_amount),
     total: toNumber(order.total),
-    specialRequests: order.specialRequests,
-    createdAt: order.createdAt,
-    updatedAt: order.updatedAt,
-    ...getTimingMeta(order),
+
+    specialRequests: order.special_notes,
+    createdAt: order.created_at,
+
+    // The live orders table has no updated_at column.
+    updatedAt: null,
+
+    ...getTimingMeta({
+      ...order,
+      createdAt: order.created_at,
+      status: order.status,
+    }),
   };
 }
 
@@ -115,61 +160,115 @@ function parseStatusCsv(csv, allowed, label) {
 
 async function listOrders({ restaurantId, statusCsv, queue }) {
   let statuses = null;
+
   if (statusCsv) {
-    statuses = parseStatusCsv(statusCsv, Object.keys(KITCHEN_TRANSITIONS), 'order status');
+    statuses = parseStatusCsv(
+      statusCsv,
+      Object.keys(KITCHEN_TRANSITIONS),
+      'order status'
+    );
   } else if (queue && queue !== 'all' && queue !== 'delayed') {
     statuses = QUEUE_TO_STATUSES[queue];
   } else if (!queue || queue === 'delayed') {
-    statuses = ACTIVE_STATUSES; // default kitchen screen: active work only
+    statuses = ACTIVE_STATUSES;
   }
 
-  const orders = await prisma.order.findMany({
-    where: { restaurantId, ...(statuses ? { status: { in: statuses } } : {}) },
+  const orders = await prisma.orders.findMany({
+    where: {
+      dining_sessions: {
+        restaurant_id: restaurantId,
+      },
+      ...(statuses ? { status: { in: statuses } } : {}),
+    },
+
     include: orderInclude,
-    orderBy: { createdAt: 'asc' }, // oldest first — urgency surfaces naturally
+
+    orderBy: {
+      created_at: 'asc',
+    },
   });
 
   let tickets = orders.map(toKitchenTicket);
+
   if (queue === 'delayed') {
-    tickets = tickets.filter((t) => t.delayState === 'delayed');
+    tickets = tickets.filter((ticket) => ticket.delayState === 'delayed');
   }
+
   return tickets;
 }
 
 async function getOrder({ restaurantId, orderId }) {
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, restaurantId },
+  const order = await prisma.orders.findFirst({
+    where: {
+      id: orderId,
+      dining_sessions: {
+        restaurant_id: restaurantId,
+      },
+    },
+
     include: orderInclude,
   });
-  if (!order) throw new AppError('Order not found.', 404);
+
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+
   return toKitchenTicket(order);
 }
 
-async function changeOrderStatus({ restaurantId, orderId, newStatus, user }) {
-  const order = await prisma.order.findFirst({
-    where: { id: orderId, restaurantId },
+async function changeOrderStatus({
+  restaurantId,
+  orderId,
+  newStatus,
+  user,
+}) {
+  const order = await prisma.orders.findFirst({
+    where: {
+      id: orderId,
+      dining_sessions: {
+        restaurant_id: restaurantId,
+      },
+    },
   });
-  if (!order) throw new AppError('Order not found.', 404);
+
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
 
   const allowed = KITCHEN_TRANSITIONS[order.status] || [];
+
   if (!allowed.includes(newStatus)) {
     throw new AppError(
-      `Invalid transition: ${order.status} -> ${newStatus}. Allowed: ${allowed.join(', ') || 'none'}.`,
+      `Invalid transition: ${order.status} -> ${newStatus}. Allowed: ${allowed.join(', ') || 'none'
+      }.`,
       409
     );
   }
 
-  // Atomic: status update + audit row succeed or fail together.
   await prisma.$transaction([
-    prisma.order.update({ where: { id: order.id }, data: { status: newStatus } }),
-    prisma.orderStatusHistory.create({
-      data: { orderId: order.id, status: newStatus, changedByUserId: user.id },
+    prisma.orders.update({
+      where: {
+        id: order.id,
+      },
+      data: {
+        status: newStatus,
+      },
+    }),
+
+    prisma.order_status_history.create({
+      data: {
+        order_id: order.id,
+        status: newStatus,
+        changed_by: user.id,
+      },
     }),
   ]);
 
-  const ticket = await getOrder({ restaurantId, orderId });
+  const ticket = await getOrder({
+    restaurantId,
+    orderId,
+  });
 
-  // Distribute the result; never let a socket failure roll back the DB write.
   safeEmit(() => {
     const payload = {
       orderId: ticket.id,
@@ -181,10 +280,26 @@ async function changeOrderStatus({ restaurantId, orderId, newStatus, user }) {
       queue: ticket.queue,
       updatedAt: ticket.updatedAt,
     };
-    emitToKitchen(SOCKET_EVENTS.ORDER_STATUS_CHANGED, payload);
-    emitToTable(ticket.tableId, SOCKET_EVENTS.ORDER_STATUS_CHANGED, payload);
+
+    emitToKitchen(
+      SOCKET_EVENTS.ORDER_STATUS_CHANGED,
+      payload
+    );
+
+    if (ticket.tableId) {
+      emitToTable(
+        ticket.tableId,
+        SOCKET_EVENTS.ORDER_STATUS_CHANGED,
+        payload
+      );
+    }
+
     if (ticket.diningSession) {
-      emitToSession(ticket.diningSession.sessionToken, SOCKET_EVENTS.ORDER_STATUS_CHANGED, payload);
+      emitToSession(
+        ticket.diningSession.id,
+        SOCKET_EVENTS.ORDER_STATUS_CHANGED,
+        payload
+      );
     }
   });
 
