@@ -5,11 +5,17 @@ const staffController = require('../controllers/table.staff.controller');
 const requireAuth = require('../middleware/requireAuth');
 const requireRole = require('../middleware/auth').requireRole;
 const validate = require('../middleware/validate');
-const { tableIdParamSchema } = require('../validators/table.validator');
+const { listTablesQuerySchema, tableIdParamSchema } = require('../validators/table.validator');
 
 
 // Staff: list all tables (OWNER + KITCHEN)
-router.get('/', requireAuth, requireRole('OWNER', 'KITCHEN'), staffController.listTables);
+router.get(
+  '/',
+  requireAuth,
+  requireRole('OWNER', 'KITCHEN'),
+  validate({ query: listTablesQuerySchema }),
+  staffController.listTables,
+);
 
 // Staff: single table lookup by UUID ID (OWNER + KITCHEN)
 // Regex constraint ensures only UUID-format IDs match this route.

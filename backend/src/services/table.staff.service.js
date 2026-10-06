@@ -1,32 +1,44 @@
-const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
+const Table = require('../models/Table');
+const DiningSession = require('../models/DiningSession');
+
 const { SOCKET_EVENTS } = require('../sockets/events');
-const { emitToKitchen, emitToOwner, emitToTable } = require('../sockets/emitters');
+const {
+  emitToKitchen,
+  emitToOwner,
+  emitToTable,
+} = require('../sockets/emitters');
 
 // ---------------------------------------------------------------------------
 // List all tables for a restaurant with active session context
 // ---------------------------------------------------------------------------
 
 async function listTables(restaurantId, filters = {}) {
-  const where = { restaurantId };
-  if (filters.status) where.status = filters.status;
+  const tables = await Table.listByRestaurant(restaurantId);
 
-  const tables = await prisma.table.findMany({
-    where,
-    include: {
-      diningSessions: {
-        where: { status: 'ACTIVE' },
-        orderBy: { startedAt: 'desc' },
-        take: 1,
-        include: {
-          orders: { select: { id: true, total: true } },
-        },
-      },
-    },
-    orderBy: { tableNumber: 'asc' },
-  });
+  const filteredTables = filters.status
+    ? tables.filter(
+        (table) =>
+          String(table.status).toUpperCase() ===
+          String(filters.status).toUpperCase()
+      )
+    : tables;
 
-  return tables.map(mapTableWithSession);
+  const result = await Promise.all(
+    filteredTables.map(async (table) => {
+      const activeSession = await DiningSession.findActiveByTable(table.id);
+
+      if (!activeSession) {
+        return mapTableWithSession(table, null, []);
+      }
+
+      const orders = await DiningSession.listOrders(activeSession.id);
+
+      return mapTableWithSession(table, activeSession, orders);
+    })
+  );
+
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -34,52 +46,50 @@ async function listTables(restaurantId, filters = {}) {
 // ---------------------------------------------------------------------------
 
 async function getTableById(tableId, restaurantId) {
-  const table = await prisma.table.findFirst({
-    where: { id: tableId, restaurantId },
-    include: {
-      diningSessions: {
-        where: { status: 'ACTIVE' },
-        orderBy: { startedAt: 'desc' },
-        take: 1,
-        include: {
-          orders: { select: { id: true, total: true } },
-        },
-      },
-    },
-  });
+  const table = await Table.findById(tableId);
 
-  if (!table) throw new AppError('Table not found.', 404);
-  return mapTableWithSession(table);
+  if (!table || table.restaurant_id !== restaurantId) {
+    throw new AppError('Table not found.', 404);
+  }
+
+  const activeSession = await DiningSession.findActiveByTable(table.id);
+  const orders = activeSession
+    ? await DiningSession.listOrders(activeSession.id)
+    : [];
+
+  return mapTableWithSession(table, activeSession, orders);
 }
-
-
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function mapTableWithSession(table) {
-  const activeSession = (table.diningSessions || [])[0] || null;
+function mapTableWithSession(table, activeSession, orders) {
   return {
     id: table.id,
-    tableNumber: table.tableNumber,
+    tableNumber: table.table_number,
     status: table.status,
-    qrToken: table.qrToken,
+    qrToken: table.qr_token,
     activeSession: activeSession
       ? {
-        id: activeSession.id,
-        startedAt: activeSession.startedAt,
-        orderCount: activeSession.orders.length,
-        currentTotal: activeSession.orders.reduce(
-          (sum, o) => sum + Number(o.total),
-          0
-        ),
-      }
+          id: activeSession.id,
+          startedAt: activeSession.opened_at,
+          orderCount: orders.length,
+          currentTotal: orders.reduce(
+            (sum, order) => sum + Number(order.total || 0),
+            0
+          ),
+        }
       : null,
   };
 }
 
-function emitTableStatusChanged(tableId, tableNumber, status, diningSessionId) {
+function emitTableStatusChanged(
+  tableId,
+  tableNumber,
+  status,
+  diningSessionId
+) {
   const payload = {
     tableId,
     tableNumber,
@@ -87,9 +97,36 @@ function emitTableStatusChanged(tableId, tableNumber, status, diningSessionId) {
     diningSessionId: diningSessionId || null,
   };
 
-  try { emitToKitchen(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload); } catch (e) { console.error('[socket emit] table status changed:', e.message); }
-  try { emitToOwner(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload); } catch (e) { console.error('[socket emit] table status changed:', e.message); }
-  try { emitToTable(tableId, SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload); } catch (e) { console.error('[socket emit] table status changed:', e.message); }
+  try {
+    emitToKitchen(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload);
+  } catch (e) {
+    console.error(
+      '[socket emit] table status changed:',
+      e.message
+    );
+  }
+
+  try {
+    emitToOwner(SOCKET_EVENTS.TABLE_STATUS_CHANGED, payload);
+  } catch (e) {
+    console.error(
+      '[socket emit] table status changed:',
+      e.message
+    );
+  }
+
+  try {
+    emitToTable(
+      tableId,
+      SOCKET_EVENTS.TABLE_STATUS_CHANGED,
+      payload
+    );
+  } catch (e) {
+    console.error(
+      '[socket emit] table status changed:',
+      e.message
+    );
+  }
 }
 
 module.exports = {
