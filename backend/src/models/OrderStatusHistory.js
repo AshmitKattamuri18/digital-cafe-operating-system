@@ -4,16 +4,21 @@ const { query } = require('../config/database');
 async function create(orderId, status, changedBy = null, client = null) {
   const runner = client || { query: (text, params) => query(text, params) };
   const { rows } = await runner.query(
-    `INSERT INTO order_status_history (order_id, status, changed_by)
-     VALUES ($1, $2, $3) RETURNING *`,
-    [orderId, status, changedBy]
+    `INSERT INTO "OrderStatusHistory" (
+      "id",
+      "orderId",
+      "status",
+      "changedByUserId"
+    )
+    VALUES ($1, $2, $3, $4) RETURNING *`,
+    [crypto.randomUUID(), orderId, status, changedBy]
   );
   return rows[0];
 }
 
 async function listByOrder(orderId) {
   const { rows } = await query(
-    'SELECT * FROM order_status_history WHERE order_id = $1 ORDER BY changed_at',
+    'SELECT * FROM "OrderStatusHistory" WHERE "orderId" = $1 ORDER BY "timestamp"',
     [orderId]
   );
   return rows;

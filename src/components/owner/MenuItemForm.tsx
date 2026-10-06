@@ -15,7 +15,8 @@ export interface MenuItemDraft {
   dietary: DietaryTag;
   badge: MenuItem["badge"];
   isAvailable: boolean;
-  imageUrl?: string;
+  /** Passed as backend `image` field */
+  image?: string;
 }
 
 interface MenuItemFormProps {
@@ -37,7 +38,7 @@ const empty: MenuItemDraft = {
   dietary: "veg",
   badge: undefined,
   isAvailable: true,
-  imageUrl: "",
+  image: "",
 };
 
 /* Shared add/edit form. Validation is inline per field; margin stays derived
@@ -45,10 +46,12 @@ const empty: MenuItemDraft = {
 export function MenuItemForm({ open, mode, initial, categories, onClose, onSubmit }: MenuItemFormProps) {
   const [draft, setDraft] = useState<MenuItemDraft>(empty);
   const [errors, setErrors] = useState<Partial<Record<keyof MenuItemDraft, string>>>({});
+  const [image, setImage] = useState<string>('');
 
   useEffect(() => {
     if (!open) return;
     setErrors({});
+    setImage('');
     setDraft(
       initial
         ? {
@@ -61,9 +64,8 @@ export function MenuItemForm({ open, mode, initial, categories, onClose, onSubmi
             dietary: initial.dietary,
             badge: initial.badge,
             isAvailable: initial.isAvailable,
-            imageUrl: initial.imageUrl ?? "",
           }
-        : { ...empty, categoryId: categories[0]?.id ?? "" },
+        : { ...empty, categoryId: categories[0]?.id ?? '' },
     );
   }, [open, initial, categories]);
 
@@ -102,12 +104,20 @@ export function MenuItemForm({ open, mode, initial, categories, onClose, onSubmi
       open={open}
       onClose={onClose}
       title={mode === "add" ? "Add menu item" : `Edit ${initial?.name ?? "item"}`}
-      description="Prices are mock data — the backend will validate them server-side later."
+      description="Prices and details are validated by the backend on save."
     >
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (validate()) onSubmit({ ...draft, name: draft.name.trim() }, initial?.id);
+          if (validate())
+            onSubmit(
+              {
+                ...draft,
+                name: draft.name.trim(),
+                image: image || undefined,
+              },
+              initial?.id,
+            );
         }}
         className="flex flex-col gap-3"
         noValidate
@@ -222,15 +232,15 @@ export function MenuItemForm({ open, mode, initial, categories, onClose, onSubmi
         </div>
         <Input
           label="Image URL (optional)"
-          value={draft.imageUrl ?? ""}
+          value={image}
           onChange={(e) => {
-            set("imageUrl", e.target.value);
+            setImage(e.target.value);
           }}
           placeholder="https://…"
         />
         <p className="type-caption" aria-live="polite">
           {margin === null
-            ? "Margin appears once price and food cost are set."
+            ? 'Margin appears once price and food cost are set.'
             : `Gross margin: ${margin}% (derived, not editable).`}
         </p>
         <div className="flex gap-2">
@@ -238,7 +248,7 @@ export function MenuItemForm({ open, mode, initial, categories, onClose, onSubmi
             Cancel
           </Button>
           <Button variant="primary" size="md" type="submit" className="flex-1">
-            {mode === "add" ? "Add item" : "Save changes"}
+            {mode === 'add' ? 'Add item' : 'Save changes'}
           </Button>
         </div>
       </form>

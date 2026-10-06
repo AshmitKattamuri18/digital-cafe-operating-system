@@ -73,7 +73,7 @@ export function KitchenLoginPage() {
                 label="Email"
                 type="email"
                 autoComplete="username"
-                placeholder="kitchen@cafe.demo"
+                placeholder="kitchen@digitalcafe.local"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -122,8 +122,8 @@ export function KitchenLoginPage() {
               </Button>
 
               <p className="type-caption rounded-xl bg-cream-100 px-3 py-2">
-                Demo credentials — email <span className="font-mono font-semibold">kitchen@cafe.demo</span>, password{" "}
-                <span className="font-mono font-semibold">kitchen123</span>
+                Demo credentials — email <span className="font-mono font-semibold">kitchen@digitalcafe.local</span>, password{" "}
+                <span className="font-mono font-semibold">Kitchen@123</span>
               </p>
 
               <Link to="/" className="type-body py-1 text-center font-semibold text-espresso-700 hover:underline">

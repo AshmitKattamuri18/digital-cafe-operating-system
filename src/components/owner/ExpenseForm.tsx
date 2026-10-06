@@ -1,27 +1,20 @@
 import { useEffect, useState } from "react";
-import type { Expense, ExpenseCategory, ExpensePaymentMethod } from "../../types";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
-import type { ExpenseDraft } from "../../store/expenses";
+import type { ExpenseDraft } from "../../hooks/useOwnerExpenses";
 
-const CATEGORIES: ExpenseCategory[] = [
-  "ingredients",
-  "dairy",
-  "beverages",
-  "staff",
-  "salaries",
-  "utilities",
-  "rent",
-  "maintenance",
-  "marketing",
-  "supplies",
-  "equipment",
-  "other",
+const CATEGORIES: string[] = [
+  "INGREDIENTS",
+  "ELECTRICITY",
+  "GAS",
+  "STAFF_SALARY",
+  "RENT",
+  "PACKAGING",
+  "MAINTENANCE",
+  "OTHER",
 ];
-
-const METHODS: ExpensePaymentMethod[] = ["cash", "upi", "card", "bank_transfer"];
 
 function labelOf(value: string): string {
   return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
@@ -29,39 +22,41 @@ function labelOf(value: string): string {
 
 interface ExpenseFormProps {
   open: boolean;
-  initial?: Expense | null;
+  initial?: {
+    id?: string;
+    description?: string;
+    category?: string;
+    amount?: number;
+    date?: string;
+  } | null;
   onClose: () => void;
   onSubmit: (draft: ExpenseDraft, id?: string) => void;
 }
 
 export function ExpenseForm({ open, initial, onClose, onSubmit }: ExpenseFormProps) {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<ExpenseCategory>("ingredients");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("INGREDIENTS");
   const [amount, setAmount] = useState<number>(0);
-  const [incurredOn, setIncurredOn] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState<ExpensePaymentMethod>("upi");
-  const [notes, setNotes] = useState("");
-  const [errors, setErrors] = useState<{ title?: string; amount?: string; incurredOn?: string }>({});
+  const [date, setDate] = useState("");
+  const [errors, setErrors] = useState<{ description?: string; amount?: string; date?: string }>({});
 
   useEffect(() => {
     if (!open) return;
     setErrors({});
-    setTitle(initial?.title ?? "");
-    setCategory(initial?.category ?? "ingredients");
+    setDescription(initial?.description ?? "");
+    setCategory(initial?.category ?? "INGREDIENTS");
     setAmount(initial?.amount ?? 0);
-    setIncurredOn(initial?.incurredOn ?? new Date().toISOString().slice(0, 10));
-    setPaymentMethod(initial?.paymentMethod ?? "upi");
-    setNotes(initial?.notes ?? "");
+    setDate(initial?.date ?? new Date().toISOString().slice(0, 10));
   }, [open, initial]);
 
   const submit = () => {
     const next: typeof errors = {};
-    if (!title.trim()) next.title = "Description is required.";
+    if (!description.trim()) next.description = "Description is required.";
     if (!(amount > 0)) next.amount = "Amount must be greater than 0.";
-    if (!incurredOn) next.incurredOn = "Date is required.";
+    if (!date) next.date = "Date is required.";
     setErrors(next);
-    if (next.title ?? next.amount ?? next.incurredOn) return;
-    onSubmit({ title: title.trim(), category, amount, incurredOn, paymentMethod, notes: notes.trim() }, initial?.id);
+    if (next.description ?? next.amount ?? next.date) return;
+    onSubmit({ description: description.trim(), category, amount, date }, initial?.id);
   };
 
   return (
@@ -69,7 +64,7 @@ export function ExpenseForm({ open, initial, onClose, onSubmit }: ExpenseFormPro
       open={open}
       onClose={onClose}
       title={initial ? "Edit expense" : "Add expense"}
-      description="Recorded locally — accounting sync arrives with the backend."
+      description="Recorded against the backend expense ledger."
     >
       <form
         onSubmit={(e) => {
@@ -81,10 +76,10 @@ export function ExpenseForm({ open, initial, onClose, onSubmit }: ExpenseFormPro
       >
         <Input
           label="Description"
-          value={title}
-          error={errors.title}
+          value={description}
+          error={errors.description}
           onChange={(e) => {
-            setTitle(e.target.value);
+            setDescription(e.target.value);
           }}
           placeholder="Fresh vegetables"
         />
@@ -102,44 +97,21 @@ export function ExpenseForm({ open, initial, onClose, onSubmit }: ExpenseFormPro
           <Input
             label="Date"
             type="date"
-            value={incurredOn}
-            error={errors.incurredOn}
+            value={date}
+            error={errors.date}
             onChange={(e) => {
-              setIncurredOn(e.target.value);
+              setDate(e.target.value);
             }}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Select
-            label="Category"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value as ExpenseCategory);
-            }}
-            options={CATEGORIES.map((c) => ({ value: c, label: labelOf(c) }))}
-          />
-          <Select
-            label="Payment method"
-            value={paymentMethod}
-            onChange={(e) => {
-              setPaymentMethod(e.target.value as ExpensePaymentMethod);
-            }}
-            options={METHODS.map((m) => ({ value: m, label: labelOf(m) }))}
-          />
-        </div>
-        <label className="type-label flex flex-col gap-1.5" htmlFor="exp-notes">
-          Notes <span className="font-normal text-muted">(optional)</span>
-          <textarea
-            id="exp-notes"
-            value={notes}
-            onChange={(e) => {
-              setNotes(e.target.value);
-            }}
-            rows={2}
-            placeholder="Supplier, invoice ref…"
-            className="w-full rounded-xl border border-border bg-card px-3 py-2 text-[0.9375rem] font-normal"
-          />
-        </label>
+        <Select
+          label="Category"
+          value={category}
+          onChange={(e) => {
+            setCategory(e.target.value);
+          }}
+          options={CATEGORIES.map((c) => ({ value: c, label: labelOf(c) }))}
+        />
         <div className="flex gap-2">
           <Button variant="outline" size="md" type="button" onClick={onClose} className="flex-1">
             Cancel

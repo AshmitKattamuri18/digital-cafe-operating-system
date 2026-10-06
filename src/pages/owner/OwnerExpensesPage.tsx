@@ -1,99 +1,184 @@
-import { useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Pencil, Plus, Search, Trash2 } from "lucide-react";
-import type { Expense, ExpenseCategory } from "../../types";
-import type { DateRangeKey } from "../../types/analytics";
-import { useExpenses } from "../../store/expenses";
-import { formatINR } from "../../lib/utils";
-import { getKpis, resolveRange } from "../../services/mockAnalyticsService";
-import { summarizeExpenses } from "../../services/mockReportsService";
-import { AXIS_TICK, ChartTooltip, ESPRESSO, GRID_STROKE } from "../../components/owner/ChartTooltip";
-import { ChartCard } from "../../components/owner/ChartCard";
-import { ComparisonBadge } from "../../components/owner/ComparisonBadge";
-import { DateRangeSelect } from "../../components/owner/DateRangeSelect";
-import { ExpenseForm } from "../../components/owner/ExpenseForm";
-import { formatINRCompact, formatInt } from "../../components/owner/format";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent } from "../../components/ui/Card";
-import { Dialog } from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/States";
-import { LoadingState } from "../../components/ui/LoadingState";
-import { PageHeader } from "../../components/ui/PageHeader";
-import { Select } from "../../components/ui/Select";
+import { useMemo, useState } from 'react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import type { ExpenseDto } from '../../hooks/useOwnerExpenses';
+import { formatINR } from '../../lib/utils';
+import { useOwnerExpenses } from '../../hooks/useOwnerExpenses';
+import { AXIS_TICK, ChartTooltip, ESPRESSO, GRID_STROKE } from '../../components/owner/ChartTooltip';
+import { ChartCard } from '../../components/owner/ChartCard';
+import { ComparisonBadge } from '../../components/owner/ComparisonBadge';
+import { DateRangeSelect } from '../../components/owner/DateRangeSelect';
+import { ExpenseForm } from '../../components/owner/ExpenseForm';
+import { formatINRCompact, formatInt } from '../../components/owner/format';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent } from '../../components/ui/Card';
+import { Dialog } from '../../components/ui/Dialog';
+import { EmptyState } from '../../components/ui/States';
+import { LoadingState } from '../../components/ui/LoadingState';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Select } from '../../components/ui/Select';
 
 function catLabel(c: string): string {
-  return c.replace(/_/g, " ").replace(/\b\w/g, (x) => x.toUpperCase());
+  return c.replace(/_/g, ' ').replace(/\b\w/g, (x) => x.toUpperCase());
 }
 
 function inRange(date: string, start: string, end: string): boolean {
   return date >= start && date <= end;
 }
 
-/* Owner expense ledger: summary, category breakdown, trend, filters and
-   full add/edit/delete over local mock state. */
+const CATEGORIES: Array<'all' | string> = [
+  'all',
+  'INGREDIENTS',
+  'ELECTRICITY',
+  'GAS',
+  'STAFF_SALARY',
+  'RENT',
+  'PACKAGING',
+  'MAINTENANCE',
+  'OTHER',
+];
+
+/* Owner expense ledger — backed by GET /api/expense + real CRUD over
+   POST/PATCH/DELETE /api/expense/:id. Summary, category breakdown and
+   trend derive from the same authoritative backend data. */
 export function OwnerExpensesPage() {
-  const { expenses, saveExpense, deleteExpense, resetExpenses } = useExpenses();
-  const [loading, setLoading] = useState(true);
-  const [rangeKey, setRangeKey] = useState<DateRangeKey>("last30");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState<"all" | ExpenseCategory>("all");
+  const { expenses, loading, error, createExpense, updateExpense, deleteExpense, refetch } = useOwnerExpenses();
+  const [rangeKey, setRangeKey] = useState('last30');
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<'all' | string>('all');
   const [formOpen, setFormOpen] = useState(false);
-  const [editing, setEditing] = useState<Expense | null>(null);
-  const [deleting, setDeleting] = useState<Expense | null>(null);
+  const [editing, setEditing] = useState<ExpenseDto | null>(null);
+  const [deleting, setDeleting] = useState<ExpenseDto | null>(null);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      setLoading(false);
-    }, 500);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, []);
+  const range = useMemo(() => {
+    // Map mock range keys to YYYY-MM-DD dates for backend queries
+    const now = new Date();
+    switch (rangeKey) {
+      case 'today':
+        return { start: now.toISOString().slice(0, 10), end: now.toISOString().slice(0, 10), label: 'Today' };
+      case 'yesterday': {
+        const y = new Date(now.getTime() - 86400000);
+        return { start: y.toISOString().slice(0, 10), end: y.toISOString().slice(0, 10), label: 'Yesterday' };
+      }
+      case 'last7': {
+        const end = new Date(now.getTime() - 86400000);
+        const start = new Date(end.getTime() - 6 * 86400000);
+        return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10), label: 'Last 7 days' };
+      }
+      case 'last30': {
+        const end = new Date(now.getTime() - 86400000);
+        const start = new Date(end.getTime() - 29 * 86400000);
+        return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10), label: 'Last 30 days' };
+      }
+      case 'month': {
+        const y = now.getFullYear();
+        const m = now.getMonth();
+        return { start: `${y}-${String(m + 1).padStart(2, '0')}-01`, end: now.toISOString().slice(0, 10), label: 'This month' };
+      }
+      default:
+        return { start: now.toISOString().slice(0, 10), end: now.toISOString().slice(0, 10), label: 'Custom' };
+    }
+  }, [rangeKey]);
 
-  const range = useMemo(() => resolveRange(rangeKey), [rangeKey]);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return expenses
-      .filter((e) => inRange(e.incurredOn, range.start, range.end))
-      .filter((e) => category === "all" || e.category === category)
-      .filter((e) => !q || [e.title, e.notes ?? "", e.recordedBy].some((f) => f.toLowerCase().includes(q)))
-      .sort((a, b) => b.incurredOn.localeCompare(a.incurredOn));
+      .filter((e) => inRange(e.date, range.start, range.end))
+      .filter((e) => category === 'all' || e.category === category)
+      .filter((e) => !q || e.description.toLowerCase().includes(q))
+      .sort((a, b) => b.date.localeCompare(a.date));
   }, [expenses, range, category, query]);
 
-  const summary = useMemo(() => summarizeExpenses(expenses, rangeKey, category), [expenses, rangeKey, category]);
-  const { total, byCategory, trend } = summary;
-  const prevTotal = expenses
-    .filter(
-      (e) => inRange(e.incurredOn, range.prevStart, range.prevEnd) && (category === "all" || e.category === category),
-    )
-    .reduce((n, e) => n + e.amount, 0);
+  const total = rows.reduce((n, e) => n + e.amount, 0);
+
+  // Category breakdown
+  const byCategory = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of rows) {
+      const key = e.category;
+      map.set(key, (map.get(key) ?? 0) + e.amount);
+    }
+    const total = rows.reduce((n, e) => n + e.amount, 0);
+    return [...map.entries()]
+      .map(([name, amount]) => ({
+        name,
+        amount,
+        share: total === 0 ? 0 : (amount / total) * 100,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [rows]);
+
+  // Daily trend
+  const trend = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of rows) {
+      map.set(e.date, (map.get(e.date) ?? 0) + e.amount);
+    }
+    // Fill all days in range
+    const days: string[] = [];
+    const [y, m, d] = range.start.split('-').map(Number);
+    const start = new Date(y, m - 1, d);
+    const [ey, em, ed] = range.end.split('-').map(Number);
+    const end = new Date(ey, em - 1, ed);
+    const cur = new Date(start);
+    while (cur <= end) {
+      days.push(cur.toISOString().slice(0, 10));
+      cur.setDate(cur.getDate() + 1);
+    }
+    return days.map((d) => ({
+      label: d.slice(5),
+      amount: map.get(d) ?? 0,
+    }));
+  }, [rows, range]);
+
+  // Previous period total for comparison
+  const prevRange = useMemo(() => {
+    const now = new Date();
+    switch (rangeKey) {
+      case 'today': {
+        const p = new Date(now.getTime() - 86400000);
+        return { start: p.toISOString().slice(0, 10), end: p.toISOString().slice(0, 10) };
+      }
+      case 'yesterday': {
+        const p = new Date(now.getTime() - 2 * 86400000);
+        return { start: p.toISOString().slice(0, 10), end: p.toISOString().slice(0, 10) };
+      }
+      case 'last7': {
+        const end = new Date(now.getTime() - 7 * 86400000);
+        const start = new Date(end.getTime() - 6 * 86400000);
+        return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+      }
+      case 'last30': {
+        const end = new Date(now.getTime() - 30 * 86400000);
+        const start = new Date(end.getTime() - 29 * 86400000);
+        return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+      }
+      case 'month': {
+        const m = now.getMonth() === 0 ? 11 : now.getMonth() - 1;
+        const y = now.getMonth() === 0 ? now.getFullYear() - 1 : now.getFullYear();
+        const lastDay = new Date(y, m + 1, 0).getDate();
+        return { start: `${y}-${String(m + 1).padStart(2, '0')}-01`, end: `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}` };
+      }
+      default:
+        return range;
+    }
+  }, [rangeKey, range]);
+
+  const prevTotal = useMemo(() => {
+    return expenses
+      .filter((e) => inRange(e.date, prevRange.start, prevRange.end))
+      .filter((e) => category === 'all' || e.category === category)
+      .reduce((n, e) => n + e.amount, 0);
+  }, [expenses, prevRange, category]);
+
   const delta = prevTotal === 0 ? null : ((total - prevTotal) / prevTotal) * 100;
-
-  const revenue = getKpis(range).revenue.value;
-  const profit = revenue - total;
-
-  const cats: Array<"all" | ExpenseCategory> = [
-    "all",
-    "ingredients",
-    "dairy",
-    "beverages",
-    "staff",
-    "salaries",
-    "utilities",
-    "rent",
-    "maintenance",
-    "marketing",
-    "supplies",
-    "equipment",
-    "other",
-  ];
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Expenses"
-        subtitle="Ledger, breakdown and trend — local mock data."
+        subtitle={`Ledger, breakdown and trend — live from the backend.${range.label ? ` ${range.label}.` : ''}`}
         actions={
           <>
             <DateRangeSelect value={rangeKey} onChange={setRangeKey} />
@@ -112,8 +197,16 @@ export function OwnerExpensesPage() {
         }
       />
 
-      {loading ? (
+      {loading && expenses.length === 0 ? (
         <LoadingState message="Loading expenses…" />
+      ) : error ? (
+        <EmptyState
+          icon={Search}
+          title="Unable to load expenses"
+          message={error}
+          actionLabel="Retry"
+          onAction={refetch}
+        />
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Expense summary">
@@ -133,16 +226,14 @@ export function OwnerExpensesPage() {
             </Card>
             <Card>
               <CardContent className="pt-3 pb-3">
-                <p className="type-price text-xl tabular-nums">{formatINR(revenue)}</p>
-                <p className="type-status text-muted">Revenue · same period</p>
+                <p className="type-price text-xl tabular-nums">{formatINR(prevTotal)}</p>
+                <p className="type-status text-muted">Previous period</p>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="pt-3 pb-3">
-                <p className={`type-price text-xl tabular-nums ${profit >= 0 ? "text-success" : "text-error"}`}>
-                  {formatINR(profit)}
-                </p>
-                <p className="type-status text-muted">Mock operating profit</p>
+                <p className="type-price text-xl tabular-nums">{formatInt(rows.length)}</p>
+                <p className="type-status text-muted">Records</p>
               </CardContent>
             </Card>
           </div>
@@ -203,7 +294,7 @@ export function OwnerExpensesPage() {
                     />
                     <Tooltip
                       content={<ChartTooltip format={(v) => formatINR(v)} />}
-                      cursor={{ fill: "#e9ddc4", opacity: 0.4 }}
+                      cursor={{ fill: '#e9ddc4', opacity: 0.4 }}
                     />
                     <Bar dataKey="amount" name="Expenses" fill={ESPRESSO} radius={[3, 3, 0, 0]} />
                   </BarChart>
@@ -228,7 +319,7 @@ export function OwnerExpensesPage() {
                 onChange={(e) => {
                   setQuery(e.target.value);
                 }}
-                placeholder="Search description, notes…"
+                placeholder="Search description…"
                 autoComplete="off"
                 className="h-11 w-full rounded-2xl border border-border bg-card pr-4 pl-10 text-[0.9375rem] placeholder:text-muted/70 [&::-webkit-search-cancel-button]:hidden"
               />
@@ -238,9 +329,9 @@ export function OwnerExpensesPage() {
                 label="Category"
                 value={category}
                 onChange={(e) => {
-                  setCategory(e.target.value as "all" | ExpenseCategory);
+                  setCategory(e.target.value as 'all' | string);
                 }}
-                options={cats.map((c) => ({ value: c, label: c === "all" ? "All categories" : catLabel(c) }))}
+                options={CATEGORIES.map((c) => ({ value: c, label: c === 'all' ? 'All categories' : catLabel(c) }))}
               />
             </div>
           </div>
@@ -278,9 +369,6 @@ export function OwnerExpensesPage() {
                     <th scope="col" className="px-4 py-3 text-right font-semibold">
                       Amount
                     </th>
-                    <th scope="col" className="px-4 py-3 font-semibold">
-                      Method
-                    </th>
                     <th scope="col" className="px-4 py-3 text-right font-semibold">
                       Actions
                     </th>
@@ -289,16 +377,14 @@ export function OwnerExpensesPage() {
                 <tbody>
                   {rows.map((e) => (
                     <tr key={e.id} className="type-body border-t border-border">
-                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums">{e.incurredOn}</td>
+                      <td className="px-4 py-2.5 whitespace-nowrap tabular-nums">{e.date}</td>
                       <td className="px-4 py-2.5">
                         <Badge variant="outline">{catLabel(e.category)}</Badge>
                       </td>
                       <td className="px-4 py-2.5">
-                        <p className="font-semibold">{e.title}</p>
-                        {e.notes && <p className="type-caption truncate">{e.notes}</p>}
+                        <p className="font-semibold">{e.description}</p>
                       </td>
                       <td className="type-price px-4 py-2.5 text-right tabular-nums">{formatINR(e.amount)}</td>
-                      <td className="px-4 py-2.5 text-muted">{e.paymentMethod ? catLabel(e.paymentMethod) : "—"}</td>
                       <td className="px-4 py-2.5">
                         <div className="flex justify-end gap-1.5">
                           <button
@@ -307,7 +393,7 @@ export function OwnerExpensesPage() {
                               setEditing(e);
                               setFormOpen(true);
                             }}
-                            aria-label={`Edit expense ${e.title}`}
+                            aria-label={`Edit expense ${e.description}`}
                             className="flex size-9 items-center justify-center rounded-xl bg-cream-100 text-espresso-700 hover:bg-cream-200"
                           >
                             <Pencil className="size-4" aria-hidden />
@@ -317,7 +403,7 @@ export function OwnerExpensesPage() {
                             onClick={() => {
                               setDeleting(e);
                             }}
-                            aria-label={`Delete expense ${e.title}`}
+                            aria-label={`Delete expense ${e.description}`}
                             className="flex size-9 items-center justify-center rounded-xl bg-error-bg text-error hover:brightness-95"
                           >
                             <Trash2 className="size-4" aria-hidden />
@@ -336,9 +422,9 @@ export function OwnerExpensesPage() {
                 <Card key={e.id}>
                   <CardContent className="flex items-center gap-3 pt-4">
                     <div className="min-w-0 flex-1">
-                      <p className="type-card-title truncate">{e.title}</p>
+                      <p className="type-card-title truncate">{e.description}</p>
                       <p className="type-caption">
-                        {e.incurredOn} · {catLabel(e.category)} · {e.paymentMethod ? catLabel(e.paymentMethod) : "—"}
+                        {e.date} · {catLabel(e.category)}
                       </p>
                     </div>
                     <p className="type-price shrink-0 tabular-nums">{formatINR(e.amount)}</p>
@@ -348,7 +434,7 @@ export function OwnerExpensesPage() {
                         setEditing(e);
                         setFormOpen(true);
                       }}
-                      aria-label={`Edit expense ${e.title}`}
+                      aria-label={`Edit expense ${e.description}`}
                       className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-cream-100 text-espresso-700"
                     >
                       <Pencil className="size-4" aria-hidden />
@@ -358,7 +444,7 @@ export function OwnerExpensesPage() {
                       onClick={() => {
                         setDeleting(e);
                       }}
-                      aria-label={`Delete expense ${e.title}`}
+                      aria-label={`Delete expense ${e.description}`}
                       className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-error-bg text-error"
                     >
                       <Trash2 className="size-4" aria-hidden />
@@ -368,14 +454,6 @@ export function OwnerExpensesPage() {
               ))}
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={resetExpenses}
-            className="type-caption self-start text-muted hover:text-foreground hover:underline"
-          >
-            Reset ledger to seed data (demo)
-          </button>
         </>
       )}
 
@@ -387,7 +465,11 @@ export function OwnerExpensesPage() {
           setEditing(null);
         }}
         onSubmit={(draft, id) => {
-          saveExpense(draft, id);
+          if (id) {
+            updateExpense(id, draft);
+          } else {
+            createExpense(draft);
+          }
           setFormOpen(false);
           setEditing(null);
         }}
@@ -397,8 +479,8 @@ export function OwnerExpensesPage() {
         onClose={() => {
           setDeleting(null);
         }}
-        title={deleting ? `Delete “${deleting.title}”?` : "Delete expense"}
-        description="Removed from the local ledger immediately."
+        title={deleting ? `Delete "${deleting.description}"?` : 'Delete expense'}
+        description="Removed from the backend immediately."
       >
         <div className="mt-4 flex gap-2">
           <Button

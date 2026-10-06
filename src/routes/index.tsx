@@ -20,8 +20,10 @@ import { KitchenDashboardPage } from "../pages/kitchen/KitchenDashboardPage";
 import { KitchenOrdersPage } from "../pages/kitchen/KitchenOrdersPage";
 import { KitchenTablesPage } from "../pages/kitchen/KitchenTablesPage";
 import { KitchenRequestsPage } from "../pages/kitchen/KitchenRequestsPage";
+import { OwnerBillsPage } from "../pages/owner/OwnerBillsPage";
 import { OwnerHomePage } from "../pages/owner/OwnerHomePage";
 import { OwnerLoginPage } from "../pages/owner/OwnerLoginPage";
+import { OwnerSessionsPage } from "../pages/owner/OwnerSessionsPage";
 import { OwnerDashboardPage } from "../pages/owner/OwnerDashboardPage";
 import { OwnerMenuPage } from "../pages/owner/OwnerMenuPage";
 import { OwnerOrdersPage } from "../pages/owner/OwnerOrdersPage";
@@ -84,6 +86,8 @@ export const appRoutes = [
       { path: "menu", element: <OwnerMenuPage /> },
       { path: "orders", element: <OwnerOrdersPage /> },
       { path: "tables", element: <OwnerTablesPage /> },
+      { path: "sessions", element: <OwnerSessionsPage /> },
+      { path: "bills", element: <OwnerBillsPage /> },
       { path: "expenses", element: <OwnerExpensesPage /> },
       { path: "qr", element: <OwnerQrPage /> },
       { path: "reports", element: <OwnerReportsPage /> },

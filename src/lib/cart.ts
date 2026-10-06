@@ -34,10 +34,18 @@ export function estimatePrep(lines: CartItem[]): PrepEstimate {
   return { loMins: slowest, hiMins: slowest + 5 };
 }
 
-/** Prep estimate for a placed order — prep times resolve from current menu
-    data by menuItemId (unknown items fall back to 10 min). */
-export function estimatePrepForOrder(order: Order): PrepEstimate {
-  const slowest = order.items.reduce((max, i) => Math.max(max, findMenuItem(i.menuItemId)?.prepTimeMins ?? 10), 0);
+/** Prep estimate for a placed order — prep times resolve from live menu
+    data by menuItemId when available (unknown items fall back to 10 min).
+    Pass liveItems from useCustomerMenu() to use backend data; omit to fall
+    back to the menu registry (used only by non-validation paths). */
+export function estimatePrepForOrder(order: Order, liveItems?: MenuItem[]): PrepEstimate {
+  const lookup = liveItems && liveItems.length > 0
+    ? new Map(liveItems.map((i) => [i.id, i]))
+    : null;
+  const slowest = order.items.reduce(
+    (max, i) => Math.max(max, (lookup ? lookup.get(i.menuItemId) : findLiveItem(i.menuItemId))?.prepTimeMins ?? 10),
+    0,
+  );
   return { loMins: slowest, hiMins: slowest + 5 };
 }
 
@@ -46,12 +54,18 @@ export interface CartValidation {
   problems: string[];
 }
 
-/** Validate the cart against current mock menu data before ordering. */
-export function validateCart(lines: CartItem[]): CartValidation {
+/** Validate the cart against live backend menu data before ordering.
+    Pass liveItems from useCustomerMenu() — when provided and non-empty,
+    the menu registry is bypassed entirely. When omitted or empty, falls
+    back to findLiveItem (registry) for backwards compatibility. */
+export function validateCart(lines: CartItem[], liveItems?: MenuItem[]): CartValidation {
   const problems: string[] = [];
   if (lines.length === 0) problems.push("Your cart is empty.");
+  const lookup = liveItems && liveItems.length > 0
+    ? new Map(liveItems.map((m) => [m.id, m]))
+    : null;
   for (const line of lines) {
-    const current = findLiveItem(line.menuItemId);
+    const current = lookup ? lookup.get(line.menuItemId) ?? null : findLiveItem(line.menuItemId);
     if (!current || current.archived) {
       problems.push(`${line.name} is no longer on the menu. Please remove it before ordering.`);
       continue;
@@ -126,6 +140,11 @@ export function buildMockOrder(args: {
   };
 }
 
-export function findMenuItem(id: string): MenuItem | undefined {
+/** Find a menu item by id. When liveItems is provided (non-empty), uses
+    that list (backend data). Otherwise falls back to the menu registry. */
+export function findMenuItem(id: string, liveItems?: MenuItem[]): MenuItem | undefined {
+  if (liveItems && liveItems.length > 0) {
+    return liveItems.find((m) => m.id === id);
+  }
   return findLiveItem(id);
 }

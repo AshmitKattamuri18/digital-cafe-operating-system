@@ -1,5 +1,7 @@
 
 const orderService = require('../services/order.service');
+const { emitToOwner } = require('../sockets/emitters');
+const { SOCKET_EVENTS } = require('../sockets/events');
 const orderStatusService = require('../services/orderStatus.service');
 
 const { OrderStatus } = require('../utils/enums');
@@ -18,6 +20,8 @@ async function createOrder(req, res, next) {
       items,
       specialNotes,
     });
+
+    emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
 
     return successResponse(
       res,
@@ -128,6 +132,7 @@ async function cancelOrder(req, res, next) {
       },
       message: 'Order cancelled',
     });
+    emitToOwner(SOCKET_EVENTS.OWNER_DASHBOARD_UPDATED, {});
   } catch (err) {
     if (err instanceof orderStatusService.AppError) {
       return res.status(err.statusCode).json({

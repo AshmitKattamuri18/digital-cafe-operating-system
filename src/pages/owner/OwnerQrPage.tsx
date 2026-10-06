@@ -1,285 +1,121 @@
-import { useEffect, useMemo, useState } from "react";
-import { QRCodeSVG } from "qrcode.react";
-import { Download, Eye, Power, Printer, QrCode } from "lucide-react";
-import { get, isApiError, post } from "../../lib/api";
-import { Badge } from "../../components/ui/Badge";
-import { Card, CardContent } from "../../components/ui/Card";
-import { Button } from "../../components/ui/Button";
-import { Dialog } from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/States";
-import { LoadingState } from "../../components/ui/LoadingState";
-import { PageHeader } from "../../components/ui/PageHeader";
-import { useToast } from "../../components/ui/Toast";
+import { useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { Download, Eye, Printer, QrCode } from 'lucide-react';
+import { useOwnerQr, type OwnerQrTable } from '../../hooks/useOwnerQr';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent } from '../../components/ui/Card';
+import { Dialog } from '../../components/ui/Dialog';
+import { EmptyState } from '../../components/ui/States';
+import { LoadingState } from '../../components/ui/LoadingState';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { useToast } from '../../components/ui/Toast';
+import { restaurant } from '../../data/restaurant';
 
-const QR_STATUS_KEY = "brewbean:qr-status/v1";
-
-interface QrTable {
-  tableId: string;
-  tableNumber: number;
-  status: string;
-  qrToken: string;
-  customerUrl: string;
-}
-
-interface QrListResponse {
-  tables: QrTable[];
-}
-
-interface QrSingleResponse {
-  table: QrTable;
-}
-
-function loadStatus(): Record<string, boolean> {
-  try {
-    const raw = window.localStorage.getItem(QR_STATUS_KEY);
-    return raw
-      ? (JSON.parse(raw) as Record<string, boolean>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function displayNumber(num: number): string {
-  return String(num).padStart(2, "0");
-}
-
+/* Owner QR management — backed by GET /api/qr/ + POST /api/qr/:id/regenerate.
+   No local active/inactive toggle: the backend has no QR status concept. */
 export function OwnerQrPage() {
+  const { tables, loading, error, refetch, regenerate } = useOwnerQr();
   const { notify } = useToast();
 
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] =
-    useState<Record<string, boolean>>(loadStatus);
-  const [previewId, setPreviewId] =
-    useState<string | null>(null);
-  const [tables, setTables] = useState<QrTable[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
 
+  // Error toast
   useEffect(() => {
-    let cancelled = false;
-
-    async function loadQrs() {
-      setLoading(true);
-      setError(null);
-
-      try {
-        const res =
-          await get<QrListResponse>("/api/qr");
-
-        if (!cancelled) {
-          setTables(res.tables ?? []);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          const message = isApiError(err)
-            ? err.message
-            : "Could not load QR codes.";
-
-          setError(message);
-          setTables([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+    if (error) {
+      setToastMsg(error);
+      const t = window.setTimeout(() => setToastMsg(null), 4000);
+      return () => window.clearTimeout(t);
     }
+  }, [error]);
 
-    void loadQrs();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  // When preview closes, trigger print
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        QR_STATUS_KEY,
-        JSON.stringify(status)
-      );
-    } catch {
-      // ignore
+    if (previewId === null) {
+      window.print();
     }
-  }, [status]);
-
-  const isActive = (id: string) =>
-    status[id] ?? true;
+  }, [previewId]);
 
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-
+    const q = query.trim();
     if (!q) return tables;
-
-    return tables.filter((table) =>
-      String(table.tableNumber).includes(q)
-    );
-  }, [query, tables]);
-
-  const preview =
-    tables.find((table) => table.tableId === previewId) ??
-    null;
-
-  const activeCount = tables.filter((table) =>
-    isActive(table.tableId)
-  ).length;
-
-  const toggle = (
-    id: string,
-    tableNumber: number
-  ) => {
-    setStatus((current) => ({
-      ...current,
-      [id]: !isActive(id),
-    }));
-
-    notify(
-      "info",
-      `QR for Table ${displayNumber(tableNumber)} ${
-        isActive(id)
-          ? "deactivated"
-          : "activated"
-      }`,
-      "Mock flag only — backend QR validity is controlled by the QR token.",
-    );
-  };
-
-  const download = (table: QrTable) => {
-    const svg = document.querySelector(
-      `#qr-svg-${table.tableId} svg`
-    );
-
-    if (!svg) {
-      notify(
-        "error",
-        "QR not ready",
-        "Open the preview first, then download."
-      );
-      return;
+    const n = Number(q);
+    if (!isNaN(n)) {
+      return tables.filter((t) => t.tableNumber === n);
     }
-
-    const blob = new Blob(
-      [
-        new XMLSerializer().serializeToString(
-          svg
-        ),
-      ],
-      {
-        type: "image/svg+xml",
-      }
+    return tables.filter(
+      (t) =>
+        String(t.tableNumber).includes(q) ||
+        t.status.toLowerCase().includes(q.toLowerCase()),
     );
+  }, [tables, query]);
 
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
+  const activeCount = tables.length;
+  const preview = tables.find((t) => t.id === previewId) ?? null;
 
-    a.href = url;
-    a.download = `table-${displayNumber(
-      table.tableNumber
-    )}-qr.svg`;
-
-    a.click();
-
-    URL.revokeObjectURL(url);
-
-    notify(
-      "success",
-      "QR downloaded",
-      `Table ${displayNumber(
-        table.tableNumber
-      )} as SVG.`
-    );
-  };
-
-  const regenerate = async (table: QrTable) => {
+  const handleRegenerate = async (t: OwnerQrTable) => {
+    setRegeneratingId(t.id);
     try {
-      const res =
-        await post<QrSingleResponse>(
-          `/api/qr/${table.tableId}/regenerate`,
-          {}
-        );
-
-      setTables((current) =>
-        current.map((item) =>
-          item.tableId === table.tableId
-            ? res.table
-            : item
-        )
-      );
-
+      await regenerate(t.id);
       notify(
-        "success",
-        "QR regenerated",
-        `Table ${displayNumber(
-          table.tableNumber
-        )} now has a new QR token.`
+        'success',
+        'QR regenerated',
+        `Table ${String(t.tableNumber).padStart(2, '0')} — new code issued.`,
       );
-    } catch (err) {
-      notify(
-        "error",
-        "QR regeneration failed",
-        isApiError(err)
-          ? err.message
-          : "Could not regenerate the QR code."
-      );
+    } catch {
+      // error toast shown by hook
+    } finally {
+      setRegeneratingId(null);
     }
   };
-
-  if (error) {
-    return (
-      <div className="flex flex-col gap-4">
-        <PageHeader
-          title="QR management"
-          subtitle="Manage the customer QR codes for your tables."
-        />
-
-        <EmptyState
-          icon={QrCode}
-          title="Could not load QR codes"
-          message={error}
-        />
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col gap-4">
+      {toastMsg && (
+        <div className="rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+          {toastMsg}
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            className="ml-3 underline hover:no-underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <PageHeader
         title="QR management"
-        subtitle={`${String(
-          tables.length
-        )} tables · ${String(
-          activeCount
-        )} QR codes active. Codes open the table's customer menu.`}
+        subtitle={`${tables.length} tables · ${activeCount} QR codes issued. Each code opens the table's customer menu.`}
+        actions={
+          <Button variant="outline" size="md" onClick={refetch}>
+            Refresh
+          </Button>
+        }
       />
 
       {loading ? (
-        <LoadingState message="Loading QR codes…" />
+        <LoadingState message="Loading QR codes…"/>
       ) : (
         <>
-          <div
-            role="search"
-            className="relative max-w-sm"
-          >
+          <div role="search" className="relative max-w-sm">
             <QrCode
               aria-hidden
               className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted"
             />
-
-            <label
-              htmlFor="qr-search"
-              className="sr-only"
-            >
+            <label htmlFor="qr-search" className="sr-only">
               Search tables
             </label>
-
             <input
               id="qr-search"
               type="search"
               value={query}
-              onChange={(e) =>
-                setQuery(e.target.value)
-              }
+              onChange={(e) => {
+                setQuery(e.target.value);
+              }}
               placeholder="Search table number…"
               autoComplete="off"
               className="h-11 w-full rounded-2xl border border-border bg-card pr-4 pl-10 text-[0.9375rem] placeholder:text-muted/70 [&::-webkit-search-cancel-button]:hidden"
@@ -289,112 +125,57 @@ export function OwnerQrPage() {
           {visible.length === 0 ? (
             <EmptyState
               icon={QrCode}
-              title="No tables match"
-              message="Try a different table number."
+              title="No tables found"
+              message="Try a different search."
             />
           ) : (
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-5">
-              {visible.map((table) => {
-                const active = isActive(
-                  table.tableId
-                );
-
+              {visible.map((t) => {
+                const num = String(t.tableNumber).padStart(2, '0');
+                const isRegenerating = regeneratingId === t.id;
                 return (
-                  <Card
-                    key={table.tableId}
-                    className={
-                      active
-                        ? undefined
-                        : "opacity-75"
-                    }
-                  >
+                  <Card key={t.id}>
                     <CardContent className="flex flex-col items-center gap-2 pt-4 text-center">
                       <div
-                        className={`rounded-xl border bg-white p-2 ${
-                          active
-                            ? "border-border"
-                            : "border-dashed border-border grayscale"
-                        }`}
+                        className="rounded-xl border border-border bg-white p-2"
                         role="img"
-                        aria-label={`QR code for table ${displayNumber(
-                          table.tableNumber
-                        )}${
-                          active
-                            ? ""
-                            : " (inactive)"
-                        }`}
+                        aria-label={`QR code for table ${t.tableNumber}`}
                       >
                         <QRCodeSVG
-                          value={
-                            table.customerUrl
-                          }
+                          value={t.customerUrl}
                           size={96}
                           level="M"
                           aria-hidden
                         />
                       </div>
-
-                      <p className="type-card-title">
-                        Table{" "}
-                        {displayNumber(
-                          table.tableNumber
-                        )}
-                      </p>
-
-                      <Badge
-                        variant={
-                          active
-                            ? "success"
-                            : "outline"
-                        }
-                      >
-                        {active
-                          ? "Active"
-                          : "Inactive"}
-                      </Badge>
-
+                      <p className="type-card-title">Table {num}</p>
+                      <Badge variant="default">{t.status}</Badge>
                       <div className="flex w-full gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            setPreviewId(
-                              table.tableId
-                            )
-                          }
-                          aria-label={`View QR for table ${displayNumber(
-                            table.tableNumber
-                          )}`}
+                          onClick={() => {
+                            setPreviewId(t.id);
+                          }}
+                          aria-label={`View QR for table ${t.tableNumber}`}
                           className="flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-cream-100 text-[0.8125rem] font-semibold text-espresso-700 hover:bg-cream-200"
                         >
-                          <Eye
-                            className="size-4"
-                            aria-hidden
-                          />
+                          <Eye className="size-4" aria-hidden />
                           View
                         </button>
-
                         <button
                           type="button"
-                          onClick={() =>
-                            toggle(
-                              table.tableId,
-                              table.tableNumber
-                            )
-                          }
-                          aria-label={`${
-                            active
-                              ? "Deactivate"
-                              : "Activate"
-                          } QR for table ${displayNumber(
-                            table.tableNumber
-                          )}`}
-                          aria-pressed={active}
-                          className="flex size-9 items-center justify-center rounded-xl bg-cream-100 text-espresso-700 hover:bg-cream-200"
+                          disabled={isRegenerating}
+                          onClick={() => {
+                            handleRegenerate(t);
+                          }}
+                          aria-label={`Regenerate QR for table ${t.tableNumber}`}
+                          className={`flex size-9 items-center justify-center rounded-xl ${
+                            isRegenerating
+                              ? 'bg-muted cursor-wait'
+                              : 'bg-cream-100 text-espresso-700 hover:bg-cream-200'
+                          }`}
                         >
-                          <Power
-                            className="size-4"
-                            aria-hidden
-                          />
+                          <QrCode className="size-4" aria-hidden />
                         </button>
                       </div>
                     </CardContent>
@@ -403,24 +184,27 @@ export function OwnerQrPage() {
               })}
             </div>
           )}
+
+          <p className="type-caption">
+            Each code encodes the backend-provided customer URL for its table.
+            Regenerate replaces the QR token and refreshes the code across all
+            connected clients.
+          </p>
         </>
       )}
 
       <Dialog
-        open={Boolean(preview)}
-        title={
-          preview
-            ? `Table ${displayNumber(
-                preview.tableNumber
-              )}`
-            : "Table QR"
-        }
-        onClose={() => setPreviewId(null)}
+        open={preview !== null}
+        onClose={() => {
+          setPreviewId(null);
+        }}
+        title={preview ? `Table ${String(preview.tableNumber).padStart(2, '0')}` : 'Table QR'}
+        description="Scan to open the customer menu for this table."
       >
-        {preview ? (
-          <div className="flex flex-col items-center gap-4">
+        {preview && (
+          <div className="flex flex-col items-center gap-3">
             <div
-              id={`qr-svg-${preview.tableId}`}
+              id={`qr-svg-${String(preview.tableNumber)}`}
               className="rounded-2xl border border-border bg-white p-4"
             >
               <QRCodeSVG
@@ -430,62 +214,95 @@ export function OwnerQrPage() {
                 aria-hidden
               />
             </div>
-
-            <div className="w-full rounded-xl border border-border bg-muted/20 p-3">
-              <p className="type-caption mb-1">
-                Customer URL
-              </p>
-
-              <p className="break-all font-mono text-xs">
-                {preview.customerUrl}
-              </p>
-            </div>
-
+            <p className="font-display text-lg font-semibold">
+              {restaurant.name}
+            </p>
+            <p className="type-body break-all text-center font-mono text-[0.8125rem] text-muted">
+              {preview.customerUrl}
+            </p>
             <div className="flex w-full gap-2">
               <Button
-                type="button"
-                onClick={() =>
-                  download(preview)
-                }
+                variant="outline"
+                size="md"
+                onClick={() => {
+                  const svg = document.querySelector(
+                    `#qr-svg-${String(preview.tableNumber)} svg`,
+                  );
+                  if (!svg) {
+                    notify(
+                      'error',
+                      'QR not ready',
+                      'Open the preview first, then download.',
+                    );
+                    return;
+                  }
+                  const blob = new Blob(
+                    [new XMLSerializer().serializeToString(svg)],
+                    { type: 'image/svg+xml' },
+                  );
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `table-${String(preview.tableNumber).padStart(2, '0')}-qr.svg`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  notify(
+                    'success',
+                    'QR downloaded',
+                    `Table ${String(preview.tableNumber).padStart(2, '0')} as SVG.`,
+                  );
+                }}
+                className="flex-1"
               >
-                <Download
-                  className="size-4"
-                  aria-hidden
-                />
+                <Download className="size-4" aria-hidden />
                 Download
               </Button>
-
               <Button
-                type="button"
-                variant="secondary"
-                onClick={() =>
-                  void regenerate(preview)
-                }
-              >
-                <QrCode
-                  className="size-4"
-                  aria-hidden
-                />
-                Regenerate
-              </Button>
-
-              <Button
-                type="button"
-                variant="secondary"
+                variant="primary"
+                size="md"
                 onClick={() => {
-                  window.print();
+                  setPreviewId(null);
                 }}
+                className="flex-1"
               >
-                <Printer
-                  className="size-4"
-                  aria-hidden
-                />
+                <Printer className="size-4" aria-hidden />
                 Print
               </Button>
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                handleRegenerate(preview);
+              }}
+              className="w-full"
+            >
+              <QrCode className="size-4" aria-hidden />
+              Regenerate QR
+            </Button>
           </div>
-        ) : null}
+        )}
       </Dialog>
+
+      {preview && (
+        <div id="qr-print" aria-hidden className="hidden">
+          <p className="font-display text-2xl font-semibold">
+            {restaurant.name}
+          </p>
+          <div className="mx-auto w-fit bg-white p-4">
+            <QRCodeSVG
+              value={preview.customerUrl}
+              size={320}
+              level="M"
+            />
+          </div>
+          <p className="type-price text-3xl">
+            TABLE {String(preview.tableNumber).padStart(2, '0')}
+          </p>
+          <p className="type-body">Scan to order</p>
+          <p className="type-caption font-mono">{preview.customerUrl}</p>
+        </div>
+      )}
     </div>
   );
 }

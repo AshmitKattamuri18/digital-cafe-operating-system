@@ -1,135 +1,230 @@
-import { useEffect, useMemo, useState } from "react";
-import { Archive, Pencil, Plus, Power, RotateCcw, Search, Shapes, Trash2 } from "lucide-react";
-import type { MenuItem } from "../../types";
-import { useMenu } from "../../store/menu";
-import { formatINR } from "../../lib/utils";
-import { marginPct } from "../../lib/pricing";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent } from "../../components/ui/Card";
-import { Dialog } from "../../components/ui/Dialog";
-import { EmptyState } from "../../components/ui/States";
-import { LoadingState } from "../../components/ui/LoadingState";
-import { PageHeader } from "../../components/ui/PageHeader";
-import { Select } from "../../components/ui/Select";
-import { MenuCategoryManager } from "../../components/owner/MenuCategoryManager";
-import { MenuItemForm, type MenuItemDraft } from "../../components/owner/MenuItemForm";
-import { VegMark } from "../../components/customer/FoodCard";
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  Pencil,
+  Plus,
+  Power,
+  Search,
+  Shapes,
+  Trash2,
+} from 'lucide-react';
+import type { MenuItem } from '../../types';
+import { useOwnerMenu, type MenuItemDraft } from '../../hooks/useOwnerMenu';
+import { formatINR } from '../../lib/utils';
+import { marginPct } from '../../lib/pricing';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import { Card, CardContent } from '../../components/ui/Card';
+import { Dialog } from '../../components/ui/Dialog';
+import { EmptyState } from '../../components/ui/States';
+import { LoadingState } from '../../components/ui/LoadingState';
+import { PageHeader } from '../../components/ui/PageHeader';
+import { Select } from '../../components/ui/Select';
+import { MenuCategoryManager } from '../../components/owner/MenuCategoryManager';
+import { MenuItemForm } from '../../components/owner/MenuItemForm';
+import { VegMark } from '../../components/customer/FoodCard';
 
-type DietFilter = "all" | "veg" | "non_veg";
-type AvailFilter = "all" | "available" | "unavailable" | "archived";
-type SortKey = "name" | "price" | "foodCost" | "margin";
+type DietFilter = 'all' | 'veg' | 'non_veg';
+type AvailFilter = 'all' | 'available' | 'unavailable';
+type SortKey = 'name' | 'price' | 'foodCost' | 'margin';
 
 function marginText(item: MenuItem): string {
   const m = marginPct(item.price, item.foodCost);
-  return m === null ? "N/A" : `${m.toFixed(1)}%`;
+  return m === null ? 'N/A' : `${m.toFixed(1)}%`;
 }
 
 /* Full menu operations: KPIs, search/filter/sort, responsive table→cards,
-   shared add/edit form, archive (soft-delete) with history safety. */
+   shared add/edit form, availability toggle, delete.
+   Backed by backend menu APIs — no local registry dependency. */
 export function OwnerMenuPage() {
+  const hook = useOwnerMenu();
   const {
-    allItems,
-    allCategories,
-    saveItem,
-    toggleAvailability,
-    archiveItem,
-    saveCategory,
-    toggleCategory,
-    countForCategory,
-    resetMenu,
-  } = useMenu();
-  const [loading, setLoading] = useState(true);
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("all");
-  const [diet, setDiet] = useState<DietFilter>("all");
-  const [avail, setAvail] = useState<AvailFilter>("all");
-  const [sort, setSort] = useState<SortKey>("name");
+    categories,
+    items,
+    loading,
+    error,
+    refetch,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    createItem,
+    updateItem,
+    toggleItemAvailability,
+    deleteItem,
+  } = hook;
+
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [diet, setDiet] = useState<DietFilter>('all');
+  const [avail, setAvail] = useState<AvailFilter>('all');
+  const [sort, setSort] = useState<SortKey>('name');
   const [formOpen, setFormOpen] = useState(false);
-  const [formMode, setFormMode] = useState<"add" | "edit">("add");
+  const [formMode, setFormMode] = useState<'add' | 'edit'>('add');
   const [editing, setEditing] = useState<MenuItem | null>(null);
   const [catOpen, setCatOpen] = useState(false);
   const [deleting, setDeleting] = useState<MenuItem | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
+  // Error toast
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      setLoading(false);
-    }, 500);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, []);
+    if (error) {
+      setToastMsg(error);
+      const t = window.setTimeout(() => setToastMsg(null), 4000);
+      return () => window.clearTimeout(t);
+    }
+  }, [error]);
 
-  const catName = (id: string) => allCategories.find((c) => c.id === id)?.name ?? "Unknown";
+  const catName = (id: string) => categories.find((c) => c.id === id)?.name ?? 'Unknown';
 
+  // Build visible filtered/sorted list
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const rows = allItems.filter((m) => {
-      if (avail === "available" && (!m.isAvailable || m.archived)) return false;
-      if (avail === "unavailable" && (m.isAvailable || m.archived)) return false;
-      if (avail === "archived" && !m.archived) return false;
-      if (avail === "all" && m.archived) return false;
-      if (category !== "all" && m.categoryId !== category) return false;
-      if (diet === "veg" && m.dietary === "non_veg") return false;
-      if (diet === "non_veg" && m.dietary !== "non_veg") return false;
+    let rows = items.filter((m) => {
+      if (avail === 'available' && !m.isAvailable) return false;
+      if (avail === 'unavailable' && m.isAvailable) return false;
+      if (category !== 'all' && m.categoryId !== category) return false;
+      if (diet === 'veg' && m.dietary === 'non_veg') return false;
+      if (diet === 'non_veg' && m.dietary !== 'non_veg') return false;
       if (!q) return true;
       return [m.name, m.description, catName(m.categoryId)].some((f) => f.toLowerCase().includes(q));
     });
     const marginOf = (m: MenuItem) => marginPct(m.price, m.foodCost) ?? Number.NEGATIVE_INFINITY;
     return [...rows].sort((a, b) => {
       switch (sort) {
-        case "price":
+        case 'price':
           return b.price - a.price;
-        case "foodCost":
+        case 'foodCost':
           return (b.foodCost ?? -1) - (a.foodCost ?? -1);
-        case "margin":
+        case 'margin':
           return marginOf(b) - marginOf(a);
         default:
           return a.name.localeCompare(b.name);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allItems, query, category, diet, avail, sort]);
+  }, [items, query, category, diet, avail, sort]);
 
-  const total = allItems.filter((m) => !m.archived).length;
-  const available = allItems.filter((m) => !m.archived && m.isAvailable).length;
+  const total = items.length;
+  const available = items.filter((m) => m.isAvailable).length;
   const unavailable = total - available;
-  const archived = allItems.filter((m) => m.archived).length;
-  const margins = allItems
-    .filter((m) => !m.archived)
+  const margins = items
     .map((m) => marginPct(m.price, m.foodCost))
     .filter((m): m is number => m !== null);
   const avgMargin = margins.length > 0 ? margins.reduce((n, m) => n + m, 0) / margins.length : null;
 
   const kpis = [
-    { label: "Menu items", value: String(total) },
-    { label: "Available", value: String(available) },
-    { label: "Unavailable", value: String(unavailable) },
-    { label: "Categories", value: String(allCategories.length) },
-    { label: "Avg margin", value: avgMargin === null ? "N/A" : `${avgMargin.toFixed(1)}%` },
+    { label: 'Menu items', value: String(total) },
+    { label: 'Available', value: String(available) },
+    { label: 'Unavailable', value: String(unavailable) },
+    { label: 'Categories', value: String(categories.length) },
+    { label: 'Avg margin', value: avgMargin === null ? 'N/A' : `${avgMargin.toFixed(1)}%` },
   ];
 
-  const submitForm = (draft: MenuItemDraft, id?: string) => {
-    saveItem({
-      id,
-      name: draft.name,
-      description: draft.description || "No description yet.",
-      categoryId: draft.categoryId,
-      price: draft.price,
-      foodCost: draft.foodCost,
-      prepTimeMins: Math.max(1, Math.round(draft.prepTimeMins)),
-      dietary: draft.dietary,
-      badge: draft.badge,
-      isAvailable: draft.isAvailable,
-      imageUrl: draft.imageUrl || undefined,
-      tags: id ? (allItems.find((m) => m.id === id)?.tags ?? []) : [],
-    });
-    setFormOpen(false);
-    setEditing(null);
+  const categoryItemCount = (categoryId: string) =>
+    items.filter((m) => m.categoryId === categoryId && m.isAvailable).length;
+
+  // Submit add/edit form
+  const submitForm = async (draft: MenuItemDraft, id?: string) => {
+    try {
+      if (id && editing) {
+        await updateItem(id, draft);
+      } else {
+        await createItem(draft);
+      }
+      setFormOpen(false);
+      setEditing(null);
+    } catch {
+      // Error already set in hook state; toast will show
+    }
+  };
+
+  // Edit item — pre-populate form with backend DTO
+  const openEditItem = (item: MenuItem) => {
+    setEditing(item);
+    setFormMode('edit');
+    setFormOpen(true);
+  };
+
+  // Toggle availability = PATCH { isAvailable: !current }
+  const toggleAvailability = async (item: MenuItem) => {
+    try {
+      await toggleItemAvailability(item.id, !item.isAvailable);
+    } catch {
+      // Error handled by hook
+    }
+  };
+
+  // Archive = PATCH { isAvailable: false } (makes item unavailable)
+  const archiveItem = async (item: MenuItem) => {
+    try {
+      if (item.isAvailable) {
+        await toggleItemAvailability(item.id, false);
+      }
+    } catch {
+      // Error handled by hook
+    }
+  };
+
+  // Delete = backend DELETE (may be blocked with 409)
+  const confirmDelete = (item: MenuItem) => {
+    setDeleting(item);
+  };
+
+  const executeDelete = async () => {
+    if (!deleting) return;
+    try {
+      await deleteItem(deleting.id);
+      setDeleting(null);
+    } catch {
+      // Error handled by hook — 409 will show in error state
+    }
+  };
+
+  // ── Category manager callbacks ───────────────────────────────
+
+  const handleCatSave = async (input: { id?: string; name: string; description?: string; displayOrder?: number; isActive?: boolean }) => {
+    try {
+      if (input.id) {
+        await updateCategory(input.id, input.name, input.description, input.isActive);
+      } else {
+        await createCategory(input.name, input.description);
+      }
+    } catch {
+      // Error handled by hook
+    }
+  };
+
+  const handleCatToggle = async (id: string, active: boolean) => {
+    try {
+      await updateCategory(id, undefined, undefined, active);
+    } catch {
+      // Error handled by hook
+    }
+  };
+
+  const handleCatDelete = async (id: string) => {
+    try {
+      await deleteCategory(id);
+    } catch {
+      // Error handled by hook
+    }
   };
 
   return (
     <div className="flex flex-col gap-4">
+      {toastMsg && (
+        <div className="rounded-xl border border-error/30 bg-error/10 px-4 py-3 text-sm text-error">
+          {toastMsg}
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            className="ml-3 underline hover:no-underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <PageHeader
         title="Menu management"
         subtitle="Items, categories, pricing and availability — edits reflect on the customer menu."
@@ -138,9 +233,7 @@ export function OwnerMenuPage() {
             <Button
               variant="outline"
               size="md"
-              onClick={() => {
-                setCatOpen(true);
-              }}
+              onClick={() => { setCatOpen(true); }}
             >
               <Shapes className="size-4" aria-hidden />
               Categories
@@ -149,7 +242,7 @@ export function OwnerMenuPage() {
               variant="primary"
               size="md"
               onClick={() => {
-                setFormMode("add");
+                setFormMode('add');
                 setEditing(null);
                 setFormOpen(true);
               }}
@@ -175,11 +268,6 @@ export function OwnerMenuPage() {
               </Card>
             ))}
           </div>
-          {archived > 0 && (
-            <p className="type-caption">
-              {archived} archived item{archived === 1 ? "" : "s"} hidden from customers — filter by Archived to restore.
-            </p>
-          )}
 
           <div className="flex flex-col gap-2">
             <div role="search" className="relative">
@@ -194,9 +282,7 @@ export function OwnerMenuPage() {
                 id="owner-menu-search"
                 type="search"
                 value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                }}
+                onChange={(e) => { setQuery(e.target.value); }}
                 placeholder="Search name, description or category…"
                 autoComplete="off"
                 className="h-11 w-full rounded-2xl border border-border bg-card pr-4 pl-10 text-[0.9375rem] placeholder:text-muted/70 [&::-webkit-search-cancel-button]:hidden"
@@ -206,50 +292,41 @@ export function OwnerMenuPage() {
               <Select
                 label="Category"
                 value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                }}
+                onChange={(e) => { setCategory(e.target.value); }}
                 options={[
-                  { value: "all", label: "All categories" },
-                  ...allCategories.map((c) => ({ value: c.id, label: c.name })),
+                  { value: 'all', label: 'All categories' },
+                  ...categories.map((c) => ({ value: c.id, label: c.name })),
                 ]}
               />
               <Select
                 label="Diet"
                 value={diet}
-                onChange={(e) => {
-                  setDiet(e.target.value as DietFilter);
-                }}
+                onChange={(e) => { setDiet(e.target.value as DietFilter); }}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "veg", label: "Veg" },
-                  { value: "non_veg", label: "Non-veg" },
+                  { value: 'all', label: 'All' },
+                  { value: 'veg', label: 'Veg' },
+                  { value: 'non_veg', label: 'Non-veg' },
                 ]}
               />
               <Select
                 label="Availability"
                 value={avail}
-                onChange={(e) => {
-                  setAvail(e.target.value as AvailFilter);
-                }}
+                onChange={(e) => { setAvail(e.target.value as AvailFilter); }}
                 options={[
-                  { value: "all", label: "Active" },
-                  { value: "available", label: "Available" },
-                  { value: "unavailable", label: "Unavailable" },
-                  { value: "archived", label: "Archived" },
+                  { value: 'all', label: 'All' },
+                  { value: 'available', label: 'Available' },
+                  { value: 'unavailable', label: 'Unavailable' },
                 ]}
               />
               <Select
                 label="Sort by"
                 value={sort}
-                onChange={(e) => {
-                  setSort(e.target.value as SortKey);
-                }}
+                onChange={(e) => { setSort(e.target.value as SortKey); }}
                 options={[
-                  { value: "name", label: "Name" },
-                  { value: "price", label: "Price" },
-                  { value: "foodCost", label: "Food cost" },
-                  { value: "margin", label: "Margin" },
+                  { value: 'name', label: 'Name' },
+                  { value: 'price', label: 'Price' },
+                  { value: 'foodCost', label: 'Food cost' },
+                  { value: 'margin', label: 'Margin' },
                 ]}
               />
             </div>
@@ -262,7 +339,7 @@ export function OwnerMenuPage() {
               message="Try a different search or filter — or add a new item."
               actionLabel="Add item"
               onAction={() => {
-                setFormMode("add");
+                setFormMode('add');
                 setEditing(null);
                 setFormOpen(true);
               }}
@@ -320,36 +397,22 @@ export function OwnerMenuPage() {
                         </td>
                         <td className="type-price px-4 py-2.5 text-right tabular-nums">{formatINR(m.price)}</td>
                         <td className="px-4 py-2.5 text-right tabular-nums">
-                          {m.foodCost === undefined ? "N/A" : formatINR(m.foodCost)}
+                          {m.foodCost === undefined ? 'N/A' : formatINR(m.foodCost)}
                         </td>
                         <td className="px-4 py-2.5 text-right tabular-nums">{marginText(m)}</td>
                         <td className="px-4 py-2.5 text-right tabular-nums">{m.prepTimeMins} min</td>
                         <td className="px-4 py-2.5">
-                          {m.archived ? (
-                            <Badge variant="outline">Archived</Badge>
-                          ) : (
-                            <Badge variant={m.isAvailable ? "success" : "error"}>
-                              {m.isAvailable ? "Available" : "Sold out"}
-                            </Badge>
-                          )}
+                          <Badge variant={m.isAvailable ? 'success' : 'error'}>
+                            {m.isAvailable ? 'Available' : 'Sold out'}
+                          </Badge>
                         </td>
                         <td className="px-4 py-2.5">
                           <RowActions
                             item={m}
-                            onEdit={() => {
-                              setFormMode("edit");
-                              setEditing(m);
-                              setFormOpen(true);
-                            }}
-                            onToggle={() => {
-                              toggleAvailability(m.id);
-                            }}
-                            onArchive={() => {
-                              archiveItem(m.id, !m.archived);
-                            }}
-                            onDelete={() => {
-                              setDeleting(m);
-                            }}
+                            onEdit={() => openEditItem(m)}
+                            onToggle={() => toggleAvailability(m)}
+                            onArchive={() => archiveItem(m)}
+                            onDelete={() => confirmDelete(m)}
                           />
                         </td>
                       </tr>
@@ -372,13 +435,9 @@ export function OwnerMenuPage() {
                             </p>
                           </div>
                         </div>
-                        {m.archived ? (
-                          <Badge variant="outline">Archived</Badge>
-                        ) : (
-                          <Badge variant={m.isAvailable ? "success" : "error"}>
-                            {m.isAvailable ? "Available" : "Sold out"}
-                          </Badge>
-                        )}
+                        <Badge variant={m.isAvailable ? 'success' : 'error'}>
+                          {m.isAvailable ? 'Available' : 'Sold out'}
+                        </Badge>
                       </div>
                       <dl className="type-body grid grid-cols-3 gap-2 rounded-xl bg-background p-2.5 text-center">
                         <div>
@@ -387,7 +446,7 @@ export function OwnerMenuPage() {
                         </div>
                         <div>
                           <dt className="type-caption">Food cost</dt>
-                          <dd className="type-price">{m.foodCost === undefined ? "N/A" : formatINR(m.foodCost)}</dd>
+                          <dd className="type-price">{m.foodCost === undefined ? 'N/A' : formatINR(m.foodCost)}</dd>
                         </div>
                         <div>
                           <dt className="type-caption">Margin</dt>
@@ -396,20 +455,10 @@ export function OwnerMenuPage() {
                       </dl>
                       <RowActions
                         item={m}
-                        onEdit={() => {
-                          setFormMode("edit");
-                          setEditing(m);
-                          setFormOpen(true);
-                        }}
-                        onToggle={() => {
-                          toggleAvailability(m.id);
-                        }}
-                        onArchive={() => {
-                          archiveItem(m.id, !m.archived);
-                        }}
-                        onDelete={() => {
-                          setDeleting(m);
-                        }}
+                        onEdit={() => openEditItem(m)}
+                        onToggle={() => toggleAvailability(m)}
+                        onArchive={() => archiveItem(m)}
+                        onDelete={() => confirmDelete(m)}
                       />
                     </CardContent>
                   </Card>
@@ -420,10 +469,10 @@ export function OwnerMenuPage() {
 
           <button
             type="button"
-            onClick={resetMenu}
+            onClick={refetch}
             className="type-caption self-start text-muted hover:text-foreground hover:underline"
           >
-            Reset menu to seed catalogue (demo)
+            Refresh menu
           </button>
         </>
       )}
@@ -432,7 +481,7 @@ export function OwnerMenuPage() {
         open={formOpen}
         mode={formMode}
         initial={editing}
-        categories={allCategories}
+        categories={categories}
         onClose={() => {
           setFormOpen(false);
           setEditing(null);
@@ -441,36 +490,29 @@ export function OwnerMenuPage() {
       />
       <MenuCategoryManager
         open={catOpen}
-        categories={allCategories}
-        countFor={countForCategory}
-        onClose={() => {
-          setCatOpen(false);
-        }}
-        onSave={(input) => {
-          saveCategory({ id: input.id, name: input.name });
-        }}
-        onToggle={toggleCategory}
+        categories={categories}
+        countFor={categoryItemCount}
+        onClose={() => { setCatOpen(false); }}
+        onSave={handleCatSave}
+        onToggle={handleCatToggle}
+        onDelete={handleCatDelete}
       />
 
       <Dialog
         open={deleting !== null}
-        onClose={() => {
-          setDeleting(null);
-        }}
-        title={deleting ? `Delete ${deleting.name}?` : "Delete item"}
-        description="Archived — never hard-deleted. Past orders keep their snapshots, so history stays intact."
+        onClose={() => { setDeleting(null); }}
+        title={deleting ? `Delete ${deleting.name}?` : 'Delete item'}
+        description="Permanently removes the item. If it appears in historical orders the backend may reject the deletion."
       >
         <p className="type-body text-muted">
-          <strong className="text-foreground">{deleting?.name}</strong> will leave the active menu but remain restorable
-          from the Archived filter.
+          <strong className="text-foreground">{deleting?.name}</strong> will be permanently removed.
+          Past orders keep their snapshots, but the item itself will be gone.
         </p>
         <div className="mt-4 flex gap-2">
           <Button
             variant="outline"
             size="md"
-            onClick={() => {
-              setDeleting(null);
-            }}
+            onClick={() => { setDeleting(null); }}
             className="flex-1"
           >
             Cancel
@@ -478,14 +520,11 @@ export function OwnerMenuPage() {
           <Button
             variant="danger"
             size="md"
-            onClick={() => {
-              if (deleting) archiveItem(deleting.id, true);
-              setDeleting(null);
-            }}
+            onClick={executeDelete}
             className="flex-1"
           >
             <Trash2 className="size-4" aria-hidden />
-            Archive item
+            Delete item
           </Button>
         </div>
       </Dialog>
@@ -507,7 +546,7 @@ function RowActions({
   onDelete: () => void;
 }) {
   const btn =
-    "flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-[0.8125rem] font-semibold transition-colors";
+    'flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-[0.8125rem] font-semibold transition-colors';
   return (
     <div className="flex gap-1.5" role="group" aria-label={`Actions for ${item.name}`}>
       <button
@@ -520,40 +559,38 @@ function RowActions({
         <Pencil className="size-4" aria-hidden />
         <span className="hidden xl:inline">Edit</span>
       </button>
-      {!item.archived && (
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={item.isAvailable ? `Mark ${item.name} sold out` : `Mark ${item.name} available`}
+        aria-pressed={item.isAvailable}
+        title="Toggle availability"
+        className={`${btn} bg-cream-100 text-espresso-700 hover:bg-cream-200`}
+      >
+        <Power className="size-4" aria-hidden />
+        <span className="hidden xl:inline">{item.isAvailable ? 'Sold out' : 'Available'}</span>
+      </button>
+      {item.isAvailable && (
         <button
           type="button"
-          onClick={onToggle}
-          aria-label={item.isAvailable ? `Mark ${item.name} sold out` : `Mark ${item.name} available`}
-          aria-pressed={item.isAvailable}
-          title="Toggle availability"
+          onClick={onArchive}
+          aria-label={`Archive ${item.name}`}
+          title="Archive (mark as unavailable)"
           className={`${btn} bg-cream-100 text-espresso-700 hover:bg-cream-200`}
         >
-          <Power className="size-4" aria-hidden />
-          <span className="hidden xl:inline">{item.isAvailable ? "Sold out" : "Available"}</span>
+          <Archive className="size-4" aria-hidden />
+          <span className="hidden xl:inline">Archive</span>
         </button>
       )}
       <button
         type="button"
-        onClick={onArchive}
-        aria-label={`${item.archived ? "Restore" : "Archive"} ${item.name}`}
-        title={item.archived ? "Restore" : "Archive"}
-        className={`${btn} bg-cream-100 text-espresso-700 hover:bg-cream-200`}
+        onClick={onDelete}
+        aria-label={`Delete ${item.name}`}
+        title="Delete"
+        className={`${btn} bg-error-bg text-error hover:brightness-95`}
       >
-        {item.archived ? <RotateCcw className="size-4" aria-hidden /> : <Archive className="size-4" aria-hidden />}
-        <span className="hidden xl:inline">{item.archived ? "Restore" : "Archive"}</span>
+        <Trash2 className="size-4" aria-hidden />
       </button>
-      {!item.archived && (
-        <button
-          type="button"
-          onClick={onDelete}
-          aria-label={`Delete ${item.name}`}
-          title="Delete"
-          className={`${btn} bg-error-bg text-error hover:brightness-95`}
-        >
-          <Trash2 className="size-4" aria-hidden />
-        </button>
-      )}
     </div>
   );
 }

@@ -142,6 +142,12 @@ function initSockets(httpServer) {
       return respond(true, `Joined ${room}`);
     });
 
+    // Customer-initiated room leave (used when a session ends or is abandoned).
+    socket.on('room:leave', ({ room } = {}) => {
+      if (!room || typeof room !== 'string') return;
+      socket.leave(room);
+    });
+
     socket.on('disconnect', (reason) => {
       // eslint-disable-next-line no-console
       console.log(

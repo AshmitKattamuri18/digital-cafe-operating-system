@@ -115,6 +115,20 @@ export function useKitchenRequests(): UseKitchenRequestsReturn {
     };
   }, [socket, connected, on, off]);
 
+  // Realtime: waiter:request-created — refetch when a new request arrives.
+  React.useEffect(() => {
+    if (!socket || !connected) return;
+
+    const handleCreated = () => {
+      fetch();
+    };
+
+    on(SOCKET_EVENTS.WAITER_REQUEST_CREATED, handleCreated);
+    return () => {
+      off(SOCKET_EVENTS.WAITER_REQUEST_CREATED, handleCreated);
+    };
+  }, [socket, connected, on, off, fetch]);
+
   const updateRequest = React.useCallback(
     async (requestId: string, action: 'acknowledge' | 'resolve') => {
       const payload = await patch<{ request: BackendWaiterRequest }>(

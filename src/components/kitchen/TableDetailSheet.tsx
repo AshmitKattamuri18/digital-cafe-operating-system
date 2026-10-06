@@ -15,7 +15,7 @@ interface TableDetailSheetProps {
   onClose: () => void;
   onLogBill: (tableDisplay: string) => void;
   onAcknowledgeBill: (requestId: string) => void;
-  onMarkAvailable: (sessionId: string) => void;
+  onMarkAvailable: (tableId: string) => void;
 }
 
 function badgeFor(status: TableRollup["opStatus"]): Parameters<typeof StatusBadge>[0]["status"] {
@@ -205,8 +205,9 @@ export function TableDetailSheet({
             <Button
               variant="outline"
               size="md"
+              disabled={!rollup.tableId}
               onClick={() => {
-                onMarkAvailable(rollup.sessionId ?? "");
+                onMarkAvailable(rollup.tableId ?? "");
               }}
               className="w-full"
             >

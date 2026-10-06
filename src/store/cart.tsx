@@ -210,7 +210,7 @@ interface CartContextValue {
   removeLine: (lineId: string) => void;
   setInstructions: (lineId: string, instructions: string) => void;
   clearCart: () => void;
-  placeOrder: (args: PlaceOrderArgs) => Promise<PlaceOrderResult>;
+  placeOrder: (args: PlaceOrderArgs & { liveMenuItems?: MenuItem[] }) => Promise<PlaceOrderResult>;
   dismissOrder: () => void;
   ensureDemoSession: (sessionId: string, tableId: string) => void;
   /** Demo-only: step an order one stage forward. Labeled as simulated in UI. */
@@ -315,8 +315,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       clearCart: () => {
         dispatch({ type: "clear" });
       },
-      placeOrder: async (args) => {
-        const validation = validateCart(state.lines);
+      placeOrder: async (args: PlaceOrderArgs & { liveMenuItems?: MenuItem[] }) => {
+        const validation = validateCart(state.lines, args.liveMenuItems);
         if (!validation.ok) {
           notify("error", "Can't place this order", validation.problems[0]);
           return { ok: false, problems: validation.problems };

@@ -10,7 +10,7 @@ export interface OwnerStaff {
   loginAt: string;
 }
 
-const STAFF = { name: "Asha Rao", email: "owner@cafe.demo", password: "owner123" };
+const STAFF = { name: "Asha Rao", email: "owner@digitalcafe.local", password: "Owner@123" };
 const KEY = "brewbean:owner-staff/v1";
 
 interface OwnerContextValue {

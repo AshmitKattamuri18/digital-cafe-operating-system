@@ -142,8 +142,13 @@ async function fetchOrders(queryParams?: Record<string, string>): Promise<Kitche
 }
 
 async function patchStatus(id: string, frontendStatus: OrderStatus): Promise<KitchenTicket> {
-  const body = { status: FRONTEND_TO_BACKEND[frontendStatus] };
-  const data = await patch<{ order: BackendKitchenTicket }>(`/api/kitchen/orders/${id}/status`, body);
+  const backendStatus = FRONTEND_TO_BACKEND[frontendStatus];
+  if (!backendStatus) {
+    throw new Error(`Cannot map frontend status "${frontendStatus}" to a backend status.`);
+  }
+  const data = await patch<{ order: BackendKitchenTicket }>(`/api/kitchen/orders/${id}/status`, {
+    status: backendStatus,
+  });
   return adaptTicket(data.order);
 }
 
@@ -155,7 +160,7 @@ export interface UseKitchenOrdersReturn {
   tickets: KitchenTicket[];
   loading: boolean;
   error: string | null;
-  refetch: () => void;
+  refetch: (params?: Record<string, string>) => void;
   updateStatus: (orderId: string, newStatus: OrderStatus) => Promise<void>;
 }
 
@@ -221,6 +226,20 @@ export function useKitchenOrders(): UseKitchenOrdersReturn {
     };
   }, [socket, connected, on, off]);
 
+  // Realtime: order:new — refetch when a new order arrives.
+  React.useEffect(() => {
+    if (!socket || !connected) return;
+
+    const handleNewOrder = () => {
+      fetch();
+    };
+
+    on(SOCKET_EVENTS.NEW_ORDER, handleNewOrder);
+    return () => {
+      off(SOCKET_EVENTS.NEW_ORDER, handleNewOrder);
+    };
+  }, [socket, connected, on, off, fetch]);
+
   const updateStatus = React.useCallback(
     async (orderId: string, newStatus: OrderStatus) => {
       const updated = await patchStatus(orderId, newStatus);
@@ -229,7 +248,10 @@ export function useKitchenOrders(): UseKitchenOrdersReturn {
     [],
   );
 
-  const refetch = React.useCallback(() => fetch(), [fetch]);
+  const refetch = React.useCallback(
+    (params?: Record<string, string>) => fetch(params),
+    [fetch],
+  );
 
   return { tickets, loading, error, refetch, updateStatus };
 }

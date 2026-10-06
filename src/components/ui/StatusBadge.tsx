@@ -31,9 +31,10 @@ function pretty(status: string): string {
   return status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function StatusBadge({ status, className }: { status: StatusInput; className?: string }) {
+export function StatusBadge({ status, variant, className }: { status: string; variant?: 'default' | 'secondary' | 'outline' | 'outlineLight' | 'success' | 'warning' | 'error' | 'info' | 'primary' | null; className?: string }) {
+  const resolved = variant === 'outlineLight' ? 'outline' : variant;
   return (
-    <Badge variant={statusVariant[status]} className={className}>
+    <Badge variant={resolved ?? statusVariant[status as StatusInput] ?? "default"} className={className}>
       <span aria-hidden className="size-1.5 rounded-full bg-current" />
       {pretty(status)}
     </Badge>

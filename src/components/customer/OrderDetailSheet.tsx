@@ -5,6 +5,7 @@ import { formatINR } from "../../lib/utils";
 import { estimatePrepForOrder } from "../../lib/cart";
 import { formatOrderTime, minsInStage, stageLabel } from "../../lib/orders";
 import { Drawer } from "../ui/Drawer";
+import type { MenuItem } from "../../types";
 import { Badge } from "../ui/Badge";
 import { StatusBadge } from "../ui/StatusBadge";
 import { OrderStatusTimeline } from "./OrderStatusTimeline";
@@ -15,6 +16,7 @@ interface OrderDetailSheetProps {
   loaded: boolean;
   search: string;
   onClose: () => void;
+  liveMenuItems?: MenuItem[];
 }
 
 /* Full order detail in a bottom sheet: timeline, items, totals, prep
@@ -25,6 +27,7 @@ export function OrderDetailSheet({
   loaded,
   search,
   onClose,
+  liveMenuItems,
 }: OrderDetailSheetProps) {
   if (!order) return null;
   if (!loaded) {
@@ -37,7 +40,7 @@ export function OrderDetailSheet({
     );
   }
 
-  const prep = estimatePrepForOrder(order);
+  const prep = estimatePrepForOrder(order, liveMenuItems);
   const elapsed = minsInStage(order);
 
   return (
@@ -57,7 +60,11 @@ export function OrderDetailSheet({
           </p>
         ) : (
           <div className="rounded-2xl border border-border px-4 pt-4">
-            <OrderStatusTimeline status={order.status} placedAt={order.placedAt} />
+            <OrderStatusTimeline
+              status={order.status}
+              placedAt={order.placedAt}
+              statusHistory={order.statusHistory}
+            />
           </div>
         )}
 

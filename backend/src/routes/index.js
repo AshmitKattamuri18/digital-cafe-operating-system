@@ -44,6 +44,7 @@ router.use('/receipt', receiptRoutes);
 router.use('/owner', ownerRoutes);
 router.use('/expense', expenseRoutes);
 router.use('/analytics', analyticsRoutes);
+router.use('/owner/analytics', analyticsRoutes);
 router.use('/qr', qrRoutes);
 router.use('/cashfree/webhook', cashfreeWebhookRoutes);
 

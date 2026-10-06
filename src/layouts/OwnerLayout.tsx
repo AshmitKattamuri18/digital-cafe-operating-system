@@ -10,6 +10,7 @@ import {
   ScrollText,
   Search,
   Table2,
+  Users,
   Wallet,
 } from 'lucide-react';
 import { cn, formatDay } from '../lib/utils';
@@ -21,6 +22,8 @@ const nav = [
   { to: "/owner/menu", label: "Menu", icon: BookOpenText },
   { to: "/owner/orders", label: "Orders", icon: ScrollText },
   { to: "/owner/tables", label: "Tables", icon: Table2 },
+  { to: "/owner/sessions", label: "Sessions", icon: Users },
+  { to: "/owner/bills", label: "Bills", icon: Receipt },
   { to: "/owner/expenses", label: "Expenses", icon: Wallet },
   { to: "/owner/qr", label: "QR Codes", icon: QrCode },
   { to: "/owner/reports", label: "Reports", icon: ChartColumn },

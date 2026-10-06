@@ -7,7 +7,7 @@ function computeBillTotals(orders) {
   return {
     orderCount: orders.length,
     subtotal: round2(orders.reduce((s, o) => s + Number(o.subtotal), 0)),
-    gstAmount: round2(orders.reduce((s, o) => s + Number(o.gst_amount), 0)),
+    gstAmount: round2(orders.reduce((s, o) => s + Number(o.gst), 0)),
     total: round2(orders.reduce((s, o) => s + Number(o.total), 0)),
   };
 }

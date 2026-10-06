@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AlarmClock, Search, Table2 } from "lucide-react";
 import type { FloorTableStatus, TableRollup } from "../../types/kitchen";
-import { tables } from "../../data/tables";
 import { useKitchen } from "../../store/kitchen";
 import { useNow } from "../../hooks/useNow";
 import { cn, formatINR } from "../../lib/utils";
 import {
-  buildTableRollups,
+  buildBackendTableRollups,
   filterTables,
   formatDuration,
   sortTables,
@@ -61,26 +60,25 @@ function badgeFor(status: FloorTableStatus): Parameters<typeof StatusBadge>[0]["
 }
 
 /* Floor operations: searchable/filterable 20-table grid with attention
-   triage and a detail sheet per table (session, orders, shared bill math). */
+   triage and a detail sheet per table (session, orders, shared bill math).
+   Tables are fetched from the real backend API; operational rollups combine
+   backend table status with kitchen ticket/request state. */
 export function KitchenTablesPage() {
-  const { tickets, requests, acknowledgeRequest, logBillRequest, markTableAvailable } = useKitchen();
+  const { tickets, requests, acknowledgeRequest, markTableAvailable } = useKitchen();
   const now = useNow(1000);
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<TableFilter>("all");
   const [sort, setSort] = useState<TableSort>("number");
   const [selected, setSelected] = useState<string | null>(null);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      setLoading(false);
-    }, 450);
-    return () => {
-      window.clearTimeout(t);
-    };
-  }, []);
+  const { tables: backendTables, loading: tablesLoading } = useKitchen();
 
-  const all = useMemo(() => buildTableRollups({ tables, tickets, requests, now }), [tickets, requests, now]);
+  const loading = tablesLoading;
+
+  const all = useMemo(
+    () => buildBackendTableRollups({ backendTables, tickets, requests, now }),
+    [backendTables, tickets, requests, now],
+  );
   const rollups = useMemo(
     () => sortTables(filterTables(all, { status: filter, query }), sort),
     [all, filter, query, sort],
@@ -105,7 +103,7 @@ export function KitchenTablesPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Tables"
-        subtitle={`${String(tables.length)} tables · ${String(attentionCount)} needing attention`}
+        subtitle={`${String(backendTables.length)} tables · ${String(attentionCount)} needing attention`}
       />
 
       {attentionCount > 0 && (
@@ -263,14 +261,14 @@ export function KitchenTablesPage() {
         onClose={() => {
           setSelected(null);
         }}
-        onLogBill={(display) => {
-          logBillRequest(display);
-        }}
         onAcknowledgeBill={(requestId) => {
           acknowledgeRequest(requestId);
         }}
-        onMarkAvailable={(sessionId) => {
-          markTableAvailable(sessionId);
+        onLogBill={() => {
+          // Bill requests are created by the customer/waiter flow.
+        }}
+        onMarkAvailable={(tableId) => {
+          markTableAvailable(tableId);
           setSelected(null);
         }}
       />
