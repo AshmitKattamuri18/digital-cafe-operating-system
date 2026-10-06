@@ -7,7 +7,7 @@
 function getPrepStartedAt(statusHistory) {
   const hits = (statusHistory || []).filter((h) => h.status === 'PREPARING');
   if (!hits.length) return null;
-  return hits[hits.length - 1].timestamp;
+  return hits[hits.length - 1].changed_at;
 }
 
 function getEstPrepMins(order) {

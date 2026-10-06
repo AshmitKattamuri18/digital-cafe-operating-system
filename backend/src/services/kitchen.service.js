@@ -4,6 +4,7 @@
 // this service only reads those from the database.
 
 const prisma = require('../config/db');
+const { query } = require('../config/database');
 const AppError = require('../utils/AppError');
 const { getTimingMeta } = require('../utils/orderTiming');
 const { SOCKET_EVENTS } = require('../sockets/events');
@@ -135,6 +136,10 @@ function toKitchenTicket(order) {
       ...order,
       createdAt: order.created_at,
       status: order.status,
+      statusHistory: order.order_status_history || [],
+      items: (order.order_items || []).map((item) => ({
+        preparationTime: item.menu_items?.prep_time_minutes ?? null,
+      })),
     }),
   };
 }
@@ -338,82 +343,137 @@ const REQUEST_DEFAULT_STATUSES = ['PENDING', 'ACKNOWLEDGED'];
 
 async function listRequests({ restaurantId, statusCsv }) {
   const statuses = statusCsv
-    ? parseStatusCsv(statusCsv, ['PENDING', 'ACKNOWLEDGED', 'RESOLVED', 'CANCELLED'], 'request status')
+    ? parseStatusCsv(
+        statusCsv,
+        ['PENDING', 'ACKNOWLEDGED', 'RESOLVED', 'CANCELLED'],
+        'request status'
+      )
     : REQUEST_DEFAULT_STATUSES;
 
-  const requests = await prisma.waiterRequest.findMany({
-    where: { restaurantId, status: { in: statuses } },
-    include: {
-      table: { select: { tableNumber: true } },
-      diningSession: { select: { id: true, sessionToken: true, status: true } },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
+  const { rows } = await query(
+    `SELECT
+       wr.id,
+       wr.table_id,
+       wr.type,
+       wr.status,
+       wr.created_at,
+       wr.resolved_at,
+       t.table_number
+     FROM waiter_requests wr
+     JOIN tables t ON t.id = wr.table_id
+     WHERE t.restaurant_id = $1
+       AND wr.status = ANY($2::varchar[])
+     ORDER BY wr.created_at ASC`,
+    [restaurantId, statuses]
+  );
 
-  return requests.map((r) => ({
+  return rows.map((r) => ({
     id: r.id,
     type: r.type,
     status: r.status,
-    message: r.message,
-    tableId: r.tableId,
-    tableNumber: r.table ? r.table.tableNumber : null,
-    diningSessionId: r.diningSessionId,
-    diningSession: r.diningSession
-      ? { id: r.diningSession.id, sessionToken: r.diningSession.sessionToken, status: r.diningSession.status }
-      : null,
-    createdAt: r.createdAt,
-    acknowledgedAt: r.acknowledgedAt,
-    resolvedAt: r.resolvedAt,
+    message: null,
+    tableId: r.table_id,
+    tableNumber: r.table_number,
+    diningSessionId: null,
+    diningSession: null,
+    createdAt: r.created_at,
+    acknowledgedAt: null,
+    resolvedAt: r.resolved_at,
   }));
 }
 
 async function updateRequest({ restaurantId, requestId, action }) {
-  const req = await prisma.waiterRequest.findFirst({
-    where: { id: requestId, restaurantId },
-    include: { table: { select: { tableNumber: true } } },
-  });
-  if (!req) throw new AppError('Waiter request not found.', 404);
+  const { rows } = await query(
+    `SELECT
+       wr.id,
+       wr.table_id,
+       wr.type,
+       wr.status,
+       wr.created_at,
+       wr.resolved_at,
+       t.table_number
+     FROM waiter_requests wr
+     JOIN tables t ON t.id = wr.table_id
+     WHERE wr.id = $1
+       AND t.restaurant_id = $2`,
+    [requestId, restaurantId]
+  );
 
-  let data = null;
-  if (action === 'acknowledge') {
-    if (req.status !== 'PENDING') {
-      throw new AppError(`Cannot acknowledge a request in ${req.status} state.`, 409);
-    }
-    data = { status: 'ACKNOWLEDGED', acknowledgedAt: new Date() };
-  } else {
-    // resolve
-    if (req.status !== 'PENDING' && req.status !== 'ACKNOWLEDGED') {
-      throw new AppError(`Cannot resolve a request in ${req.status} state.`, 409);
-    }
-    data = { status: 'RESOLVED', resolvedAt: new Date() };
+  const req = rows[0];
+
+  if (!req) {
+    throw new AppError('Waiter request not found.', 404);
   }
 
-  const updated = await prisma.waiterRequest.update({ where: { id: req.id }, data });
+  let updatedStatus;
+
+  if (action === 'acknowledge') {
+    if (req.status !== 'PENDING') {
+      throw new AppError(
+        `Cannot acknowledge a request in ${req.status} state.`,
+        409
+      );
+    }
+
+    updatedStatus = 'ACKNOWLEDGED';
+  } else {
+    if (req.status !== 'PENDING' && req.status !== 'ACKNOWLEDGED') {
+      throw new AppError(
+        `Cannot resolve a request in ${req.status} state.`,
+        409
+      );
+    }
+
+    updatedStatus = 'RESOLVED';
+  }
+
+  const { rows: updatedRows } = await query(
+    `UPDATE waiter_requests
+     SET status = $1::varchar,
+         resolved_at = CASE
+           WHEN $1::varchar = 'RESOLVED' THEN now()
+           ELSE resolved_at
+         END
+     WHERE id = $2
+     RETURNING *`,
+    [updatedStatus, req.id]
+  );
+
+  const updated = updatedRows[0];
 
   safeEmit(() => {
     const payload = {
       requestId: updated.id,
       type: updated.type,
       status: updated.status,
-      tableId: updated.tableId,
-      tableNumber: req.table ? req.table.tableNumber : null,
-      diningSessionId: updated.diningSessionId,
+      tableId: updated.table_id,
+      tableNumber: req.table_number,
+      diningSessionId: null,
     };
-    emitToKitchen(SOCKET_EVENTS.WAITER_REQUEST_UPDATED, payload);
-    emitToTable(updated.tableId, SOCKET_EVENTS.WAITER_REQUEST_UPDATED, payload);
+
+    emitToKitchen(
+      SOCKET_EVENTS.WAITER_REQUEST_UPDATED,
+      payload
+    );
+
+    emitToTable(
+      updated.table_id,
+      SOCKET_EVENTS.WAITER_REQUEST_UPDATED,
+      payload
+    );
   });
 
   return {
     id: updated.id,
     type: updated.type,
     status: updated.status,
-    message: updated.message,
-    tableId: updated.tableId,
-    tableNumber: req.table ? req.table.tableNumber : null,
-    diningSessionId: updated.diningSessionId,
-    createdAt: updated.createdAt,
-    acknowledgedAt: updated.acknowledgedAt,
-    resolvedAt: updated.resolvedAt,
+    message: null,
+    tableId: updated.table_id,
+    tableNumber: req.table_number,
+    diningSessionId: null,
+    createdAt: updated.created_at,
+    acknowledgedAt: null,
+    resolvedAt: updated.resolved_at,
   };
 }
 
